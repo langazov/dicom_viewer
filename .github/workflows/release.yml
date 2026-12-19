@@ -138,7 +138,7 @@ jobs:
       - name: Package
         run: |
           ditto -c -k --keepParent \
-            "build/macos/Build/Products/Release/dicom_viewer.app" \
+            "build/macos/Build/Products/Release/DICOM Viewer.app" \
             dicom-viewer-macos.zip
 
       - uses: actions/upload-artifact@v4

@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Dicom Viewer</string>
+	<string>DICOM Viewer</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIconName</key>
@@ -17,7 +17,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>dicom_viewer</string>
+	<string>DICOM Viewer</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -33,11 +33,11 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Dicom Viewer requests camera access so you can capture and import images into the app for viewing and analysis.</string>
+	<string>DICOM Viewer requests camera access so you can capture and import images into the app for viewing and analysis.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Dicom Viewer requests photo library access so you can import medical images into the app and save screenshots or rendered views back to your library.</string>
+	<string>DICOM Viewer requests photo library access so you can import medical images into the app and save screenshots or rendered views back to your library.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Dicom Viewer may use your location to annotate imported images with relevant metadata.</string>
+	<string>DICOM Viewer may use your location to annotate imported images with relevant metadata.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

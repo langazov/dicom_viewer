@@ -1,6 +1,6 @@
 {
-    "name": "dicom_viewer",
-    "short_name": "dicom_viewer",
+    "name": "DICOM Viewer",
+    "short_name": "DICOM Viewer",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
