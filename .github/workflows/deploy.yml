@@ -1,0 +1,53 @@
+name: Deploy
+
+# One button for all store deployments. Pick the platforms and the lane, and it
+# runs the App Store and Google Play workflows:
+#   iPhone + iPad  one universal iOS build  → TestFlight / App Store
+#   Mac            signed .pkg              → TestFlight / Mac App Store
+#   Android        signed .aab              → Play internal track / production
+#
+# Pushing a v* tag still deploys every platform as beta through the two
+# workflows this one calls. Their headers list the secrets each needs.
+
+on:
+  workflow_dispatch:
+    inputs:
+      lane:
+        description: 'beta = TestFlight / Play internal, release = store review / production'
+        required: true
+        default: 'beta'
+        type: choice
+        options: ['beta', 'release']
+      ios:
+        description: 'iPhone + iPad'
+        type: boolean
+        default: true
+      mac:
+        description: 'Mac'
+        type: boolean
+        default: true
+      android:
+        description: 'Android'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  apple:
+    name: Apple
+    if: ${{ inputs.ios || inputs.mac }}
+    uses: ./.github/workflows/appstore.yml
+    with:
+      lane: ${{ inputs.lane }}
+      platforms: ${{ format('{0} {1}', inputs.ios && 'ios' || '', inputs.mac && 'mac' || '') }}
+    secrets: inherit
+
+  android:
+    name: Android
+    if: ${{ inputs.android }}
+    uses: ./.github/workflows/google-play.yml
+    with:
+      lane: ${{ inputs.lane }}
+    secrets: inherit

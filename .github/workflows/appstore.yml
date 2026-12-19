@@ -28,6 +28,15 @@ on:
         description: 'Space-separated platforms (ios mac)'
         required: true
         default: 'ios mac'
+  # Called by the "Deploy" workflow (.github/workflows/deploy.yml).
+  workflow_call:
+    inputs:
+      lane:
+        type: string
+        default: 'beta'
+      platforms:
+        type: string
+        default: 'ios mac'
 
 permissions:
   contents: read
@@ -38,11 +47,12 @@ env:
 jobs:
   # ─────────────────────────────────── iOS ────────────────────────────────────
   deploy-ios:
-    name: ios ${{ github.event.inputs.lane || 'beta' }}
+    # The iOS app is universal: this one build serves iPhone and iPad.
+    name: ios + ipad ${{ inputs.lane || 'beta' }}
     runs-on: macos-latest
     # Allow time for upload_to_testflight to wait for Apple's build processing.
     timeout-minutes: 45
-    if: ${{ github.event_name != 'workflow_dispatch' || contains(github.event.inputs.platforms, 'ios') }}
+    if: ${{ github.event_name != 'workflow_dispatch' || contains(inputs.platforms, 'ios') }}
     concurrency:
       group: appstore-ios-${{ github.ref }}
       cancel-in-progress: false
@@ -85,7 +95,7 @@ jobs:
           echo "MATCH_GIT_BASIC_AUTHORIZATION=$BASIC" >> "$GITHUB_ENV"
       - name: Run fastlane
         env:
-          LANE: ${{ github.event.inputs.lane || 'beta' }}
+          LANE: ${{ inputs.lane || 'beta' }}
         run: bundle exec fastlane ios "$LANE"
       - name: Upload build artifacts
         if: always()
@@ -97,10 +107,10 @@ jobs:
 
   # ────────────────────────────────── macOS ───────────────────────────────────
   deploy-mac:
-    name: mac ${{ github.event.inputs.lane || 'beta' }}
+    name: mac ${{ inputs.lane || 'beta' }}
     runs-on: macos-latest
     timeout-minutes: 45
-    if: ${{ github.event_name != 'workflow_dispatch' || contains(github.event.inputs.platforms, 'mac') }}
+    if: ${{ github.event_name != 'workflow_dispatch' || contains(inputs.platforms, 'mac') }}
     concurrency:
       group: appstore-mac-${{ github.ref }}
       cancel-in-progress: false
@@ -143,7 +153,7 @@ jobs:
           echo "MATCH_GIT_BASIC_AUTHORIZATION=$BASIC" >> "$GITHUB_ENV"
       - name: Run fastlane
         env:
-          LANE: ${{ github.event.inputs.lane || 'beta' }}
+          LANE: ${{ inputs.lane || 'beta' }}
         run: bundle exec fastlane mac "$LANE"
       - name: Upload build artifacts
         if: always()

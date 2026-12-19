@@ -75,6 +75,11 @@ uploading.
 
 ### CI
 
+- **Deploy** (all platforms) — `Deploy` workflow
+  (`.github/workflows/deploy.yml`) is the one-button entry point. Run it from
+  the Actions tab, tick the platforms (iPhone + iPad, Mac, Android) and choose
+  the lane (`beta` or `release`). It calls the two workflows below. iPhone and
+  iPad share one universal iOS build.
 - **App Store** (iOS + macOS) — `Deploy to App Store` workflow
   (`.github/workflows/appstore.yml`) runs the `ios`/`mac` lanes on a macOS runner.
   Triggers on `v*` tags (both beta) or manual `workflow_dispatch` (choose lane
