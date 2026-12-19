@@ -2,6 +2,7 @@ import 'package:dicom_viewer/dicom/import/dicom_import_adapter.dart';
 import 'package:dicom_viewer/dicom/import/dicom_import_source.dart';
 import 'package:dicom_viewer/dicom/import/import_file_reader.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 class FilePickerDicomImportAdapter implements DicomImportAdapter {
@@ -13,7 +14,8 @@ class FilePickerDicomImportAdapter implements DicomImportAdapter {
     try {
       result = await FilePicker.pickFiles(
         allowMultiple: true,
-        withData: true,
+        // Browsers have no paths; elsewhere the import isolate reads files.
+        withData: kIsWeb,
         type: FileType.any,
       );
     } on PlatformException catch (error) {
@@ -30,14 +32,10 @@ class FilePickerDicomImportAdapter implements DicomImportAdapter {
     final issues = <String>[];
 
     for (final file in result.files) {
-      final bytes = await _bytesForPickedFile(file, issues);
-      if (bytes == null) {
-        continue;
+      final source = _sourceForPickedFile(file, issues);
+      if (source != null) {
+        sources.add(source);
       }
-
-      sources.add(
-        DicomImportSource(filePath: file.path ?? file.name, bytes: bytes),
-      );
     }
 
     return DicomImportAdapterResult(sources: sources, accessIssues: issues);
@@ -59,7 +57,7 @@ class FilePickerDicomImportAdapter implements DicomImportAdapter {
     }
 
     try {
-      final sources = await readImportDirectorySources(directoryPath);
+      final sources = await listImportDirectorySources(directoryPath);
       return DicomImportAdapterResult(sources: sources);
     } on UnsupportedError catch (error) {
       return DicomImportAdapterResult(
@@ -79,28 +77,19 @@ class FilePickerDicomImportAdapter implements DicomImportAdapter {
     return error.message ?? 'The platform file picker failed: ${error.code}.';
   }
 
-  Future<Uint8List?> _bytesForPickedFile(
+  DicomImportSource? _sourceForPickedFile(
     PlatformFile file,
     List<String> issues,
-  ) async {
-    final inMemoryBytes = file.bytes;
-    if (inMemoryBytes != null) {
-      return inMemoryBytes;
-    }
-
-    final path = file.path;
-    if (path == null) {
+  ) {
+    final bytes = file.bytes;
+    // `path` throws on web, so only touch it elsewhere.
+    final path = kIsWeb ? null : file.path;
+    if (bytes == null && path == null) {
       issues.add(
         'Could not read ${file.name}: no file bytes or path provided.',
       );
       return null;
     }
-
-    try {
-      return await readImportFileBytes(path);
-    } on UnsupportedError {
-      issues.add('Could not read ${file.name}: path access is unavailable.');
-      return null;
-    }
+    return DicomImportSource(filePath: path ?? file.name, bytes: bytes);
   }
 }

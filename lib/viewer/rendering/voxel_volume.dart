@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -6,6 +7,10 @@ import 'package:dicom_viewer/dicom/pixel/decoded_slice.dart';
 import 'package:dicom_viewer/dicom/pixel/pixel_decoder.dart';
 import 'package:dicom_viewer/viewer/rendering/volume_instance_ordering.dart';
 
+/// A stack of slices as one block of voxels, ordered x, then y, then z.
+///
+/// Grayscale volumes keep the original 16-bit stored values and apply the
+/// rescale slope/intercept on read, which takes half the memory of floats.
 class VoxelVolume {
   const VoxelVolume({
     required this.width,
@@ -16,10 +21,12 @@ class VoxelVolume {
     required this.spacingZ,
     required this.origin,
     required this.direction,
-    required this.values,
+    required this.samples,
     required this.minValue,
     required this.maxValue,
     required this.seriesInstanceUid,
+    this.slope = 1,
+    this.intercept = 0,
   });
 
   final int width;
@@ -30,26 +37,90 @@ class VoxelVolume {
   final double spacingZ;
   final ImagePosition origin;
   final ImageOrientation direction;
-  final Float32List values;
+
+  /// Raw samples: an [Int16List], [Uint16List] or [Float32List]. Use [values]
+  /// or [copyRun] to read intensities.
+  final List<num> samples;
+  final double slope;
+  final double intercept;
   final double minValue;
   final double maxValue;
   final String seriesInstanceUid;
 
-  double get meanValue {
-    if (values.isEmpty) return 0;
-    var sum = 0.0;
-    for (var i = 0; i < values.length; i += 1) {
-      sum += values[i];
+  /// Rescaled intensities, computed on access.
+  List<double> get values => _VoxelValues(this);
+
+  double valueAt(int index) => samples[index] * slope + intercept;
+
+  /// Copies [count] intensities, reading every [stride]-th voxel from [start]
+  /// and writing every [outputStride]-th element of [output].
+  void copyRun(
+    Float32List output, {
+    required int start,
+    required int count,
+    int stride = 1,
+    int outputStart = 0,
+    int outputStride = 1,
+  }) {
+    final source = samples;
+    var from = start;
+    var to = outputStart;
+    // One loop per storage type keeps the element access monomorphic.
+    if (source is Uint16List) {
+      for (var i = 0; i < count; i += 1) {
+        output[to] = source[from] * slope + intercept;
+        from += stride;
+        to += outputStride;
+      }
+    } else if (source is Int16List) {
+      for (var i = 0; i < count; i += 1) {
+        output[to] = source[from] * slope + intercept;
+        from += stride;
+        to += outputStride;
+      }
+    } else {
+      for (var i = 0; i < count; i += 1) {
+        output[to] = source[from] * slope + intercept;
+        from += stride;
+        to += outputStride;
+      }
     }
-    return sum / values.length;
+  }
+
+  double get meanValue {
+    if (samples.isEmpty) return 0;
+    var sum = 0.0;
+    for (var i = 0; i < samples.length; i += 1) {
+      sum += valueAt(i);
+    }
+    return sum / samples.length;
   }
 
   double sample(double x, double y, double z) {
     final ix = x.round().clamp(0, width - 1);
     final iy = y.round().clamp(0, height - 1);
     final iz = z.round().clamp(0, depth - 1);
-    return values[(iz * height + iy) * width + ix];
+    return valueAt((iz * height + iy) * width + ix);
   }
+}
+
+class _VoxelValues extends ListBase<double> {
+  _VoxelValues(this._volume);
+
+  final VoxelVolume _volume;
+
+  @override
+  int get length => _volume.samples.length;
+
+  @override
+  set length(int value) => throw UnsupportedError('Voxels are read-only.');
+
+  @override
+  double operator [](int index) => _volume.valueAt(index);
+
+  @override
+  void operator []=(int index, double value) =>
+      throw UnsupportedError('Voxels are read-only.');
 }
 
 class VoxelHistogram {
@@ -101,34 +172,66 @@ class VoxelVolumeBuilder {
     final width = columns;
     final height = rows;
     final depth = sorted.length;
-    final buffer = Float32List(width * height * depth);
+    final slope = first.metadata.rescaleSlope;
+    final intercept = first.metadata.rescaleIntercept;
+    // Some modalities (PET, for example) rescale every slice differently.
+    // Those cannot share one slope, so they are stored as rescaled floats.
+    final sharesRescale = sorted.every(
+      (i) =>
+          i.metadata.rescaleSlope == slope &&
+          i.metadata.rescaleIntercept == intercept,
+    );
+    final sliceLength = width * height;
+    final stored = sharesRescale
+        ? PixelDecoder.createStoredValueList(
+            first.metadata.pixelData,
+            sliceLength * depth,
+          )
+        : null;
+    final rescaled = sharesRescale ? null : Float32List(sliceLength * depth);
     var minValue = double.infinity;
     var maxValue = double.negativeInfinity;
 
     for (var z = 0; z < depth; z += 1) {
       final instance = sorted[z];
+      final metadata = instance.metadata;
       final bytes = instance.pixelDataBytes;
       if (bytes == null) {
         throw VoxelVolumeException(
           'Instance ${instance.sopInstanceUid} has no Pixel Data.',
         );
       }
-      final decoded = decoder.decodeNativeGrayscale16(
-        metadata: instance.metadata,
-        pixelBytes: bytes,
-      );
-      if (decoded.width != width || decoded.height != height) {
+      if (metadata.columns != width || metadata.rows != height) {
         throw VoxelVolumeException(
-          'Series geometry mismatch: ${decoded.width}x${decoded.height} vs ${width}x$height.',
+          'Series geometry mismatch: ${metadata.columns}x${metadata.rows} vs ${width}x$height.',
         );
       }
-      final sliceOffset = z * width * height;
-      for (var i = 0; i < decoded.values.length; i += 1) {
-        final v = decoded.values[i];
-        buffer[sliceOffset + i] = v;
-        if (v < minValue) minValue = v;
-        if (v > maxValue) maxValue = v;
+      final double sliceMin;
+      final double sliceMax;
+      if (stored != null) {
+        final (low, high) = decoder.decodeStoredGrayscale16(
+          metadata: metadata,
+          pixelBytes: bytes,
+          output: stored,
+          outputOffset: z * sliceLength,
+        );
+        (sliceMin, sliceMax) = PixelDecoder.rescaleRange(
+          low,
+          high,
+          slope,
+          intercept,
+        );
+      } else {
+        final decoded = decoder.decodeNativeGrayscale16(
+          metadata: metadata,
+          pixelBytes: bytes,
+        );
+        rescaled!.setAll(z * sliceLength, decoded.values);
+        sliceMin = decoded.minValue;
+        sliceMax = decoded.maxValue;
       }
+      if (sliceMin < minValue) minValue = sliceMin;
+      if (sliceMax > maxValue) maxValue = sliceMax;
     }
 
     final origin = first.metadata.imagePosition ?? const ImagePosition(0, 0, 0);
@@ -142,7 +245,9 @@ class VoxelVolumeBuilder {
       spacingZ: spacingZ,
       origin: origin,
       direction: orientation,
-      values: buffer,
+      samples: stored ?? rescaled!,
+      slope: sharesRescale ? slope : 1,
+      intercept: sharesRescale ? intercept : 0,
       minValue: minValue.isFinite ? minValue : 0,
       maxValue: maxValue.isFinite ? maxValue : 0,
       seriesInstanceUid: series.instanceUid,
@@ -233,7 +338,7 @@ class VoxelVolumeBuilder {
       spacingZ: spacingZ,
       origin: origin,
       direction: orientation,
-      values: buffer,
+      samples: buffer,
       minValue: minValue.isFinite ? minValue : 0,
       maxValue: maxValue.isFinite ? maxValue : 0,
       seriesInstanceUid: seriesInstanceUid,
@@ -244,7 +349,7 @@ class VoxelVolumeBuilder {
     final hist = List<int>.filled(bins, 0);
     final range = volume.maxValue - volume.minValue;
     if (range <= 0) {
-      hist[0] = volume.values.length;
+      hist[0] = volume.samples.length;
       return VoxelHistogram(
         bins: hist,
         minValue: volume.minValue,
@@ -252,8 +357,8 @@ class VoxelVolumeBuilder {
       );
     }
     final scale = bins / range;
-    for (var i = 0; i < volume.values.length; i += 1) {
-      final v = volume.values[i];
+    for (var i = 0; i < volume.samples.length; i += 1) {
+      final v = volume.valueAt(i);
       final b = ((v - volume.minValue) * scale).floor().clamp(0, bins - 1);
       hist[b] += 1;
     }

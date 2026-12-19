@@ -1,7 +1,13 @@
+import 'dart:async';
 import 'dart:math';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:dicom_viewer/dicom/domain/dicom_models.dart';
+import 'package:dicom_viewer/viewer/rendering/point_cloud_projector.dart';
+import 'package:dicom_viewer/viewer/rendering/series_volume_service.dart';
 import 'package:dicom_viewer/viewer/rendering/volume_point_cloud.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
@@ -76,9 +82,10 @@ class VolumeView extends StatefulWidget {
 }
 
 class _VolumeViewState extends State<VolumeView> {
-  static const _builder = VolumePointCloudBuilder();
-
-  late VolumePointCloud _volume;
+  final _projector = PointCloudProjector();
+  VolumePointCloud? _volume;
+  int _buildGeneration = 0;
+  bool _interacting = false;
   double _rotationX = -0.45;
   double _rotationY = 0.65;
   double _zoom = 1.0;
@@ -98,19 +105,44 @@ class _VolumeViewState extends State<VolumeView> {
   @override
   void didUpdateWidget(covariant VolumeView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.series.instanceUid != widget.series.instanceUid ||
-        oldWidget.series.instances.length != widget.series.instances.length) {
+    if (!identical(oldWidget.series, widget.series)) {
       _buildVolume();
     }
   }
 
+  /// Runs before build, so synchronous results need no setState.
   void _buildVolume() {
+    final generation = _buildGeneration += 1;
+    _volume = null;
+    _error = null;
     try {
-      _volume = _builder.build(widget.series);
-      _error = null;
+      final result = seriesVolumeService.pointCloudFor(widget.series);
+      if (result is Future<VolumePointCloud>) {
+        unawaited(_awaitVolume(result, generation));
+      } else {
+        _volume = result;
+      }
     } on Object catch (error) {
       _error = error.toString();
     }
+  }
+
+  Future<void> _awaitVolume(
+    Future<VolumePointCloud> pending,
+    int generation,
+  ) async {
+    VolumePointCloud? volume;
+    String? failure;
+    try {
+      volume = await pending;
+    } on Object catch (error) {
+      failure = error.toString();
+    }
+    if (!mounted || generation != _buildGeneration) return;
+    setState(() {
+      _volume = volume;
+      _error = failure;
+    });
   }
 
   @override
@@ -134,20 +166,11 @@ class _VolumeViewState extends State<VolumeView> {
         ),
       );
     }
-    if (_volume.isEmpty) {
-      final reason = _volume.skippedReason;
-      if (reason != null) {
-        return Center(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(
-              reason,
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Color(0xFFB8C7CD)),
-            ),
-          ),
-        );
-      }
+    final volume = _volume;
+    if (volume == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (volume.isEmpty) {
       return const Center(child: Text('3D volume has no renderable voxels'));
     }
 
@@ -177,7 +200,9 @@ class _VolumeViewState extends State<VolumeView> {
               behavior: HitTestBehavior.opaque,
               onScaleStart: (details) {
                 _scaleStartZoom = effectiveZoom;
+                setState(() => _interacting = true);
               },
+              onScaleEnd: (_) => setState(() => _interacting = false),
               onScaleUpdate: (details) {
                 setState(() {
                   _rotationY += details.focalPointDelta.dx * 0.01;
@@ -205,7 +230,9 @@ class _VolumeViewState extends State<VolumeView> {
               },
               child: CustomPaint(
                 painter: _VolumePainter(
-                  volume: _volume,
+                  volume: volume,
+                  projector: _projector,
+                  interacting: _interacting,
                   rotationX: _rotationX,
                   rotationY: _rotationY,
                   zoom: effectiveZoom,
@@ -235,11 +262,7 @@ class _VolumeViewState extends State<VolumeView> {
           ),
         ),
         if (_clipEnabled)
-          Positioned(
-            left: 12,
-            top: 42,
-            child: _buildClipPanel(),
-          ),
+          Positioned(left: 12, top: 42, child: _buildClipPanel()),
         Positioned(
           right: 12,
           top: 12,
@@ -465,6 +488,8 @@ class _VolumeViewState extends State<VolumeView> {
 class _VolumePainter extends CustomPainter {
   const _VolumePainter({
     required this.volume,
+    required this.projector,
+    required this.interacting,
     required this.rotationX,
     required this.rotationY,
     required this.zoom,
@@ -475,6 +500,8 @@ class _VolumePainter extends CustomPainter {
   });
 
   final VolumePointCloud volume;
+  final PointCloudProjector projector;
+  final bool interacting;
   final double rotationX;
   final double rotationY;
   final double zoom;
@@ -483,14 +510,31 @@ class _VolumePainter extends CustomPainter {
   final ClipBox? clipBox;
   final bool drawBoxes;
 
+  /// Pixels per logical pixel for the squares. High-density screens would
+  /// otherwise blend up to nine times as many pixels for the same blocky
+  /// picture, and blending is what limits the frame rate.
+  static const _renderScale = 1.0;
+
+  /// Blended pixels per frame allowed during a gesture.
+  static const _interactiveFillLimit = 12000000;
+
   double get _voxelSizeMm => volume.voxelSizeMm;
+
+  /// Reduced detail during a gesture; everything is drawn once it ends.
+  int? _pointLimit(double squareSize) {
+    if (!interacting) return null;
+    final isPhone =
+        defaultTargetPlatform == TargetPlatform.iOS ||
+        defaultTargetPlatform == TargetPlatform.android;
+    final side = squareSize * _renderScale;
+    return min(isPhone ? 40000 : 80000, _interactiveFillLimit ~/ (side * side));
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
     final center = size.center(Offset.zero);
     final maxExtent = max(volume.widthMm, max(volume.heightMm, volume.depthMm));
     final scale = min(size.width, size.height) * 0.72 * zoom / maxExtent;
-    final projected = <_ProjectedPoint>[];
 
     final halfW = volume.widthMm / 2;
     final halfH = volume.heightMm / 2;
@@ -508,31 +552,6 @@ class _VolumePainter extends CustomPainter {
       cMaxZ = -halfD + clipBox!.maxZ * volume.depthMm;
     }
 
-    for (final point in volume.points) {
-      if (clipBox != null) {
-        if (point.x < cMinX ||
-            point.x > cMaxX ||
-            point.y < cMinY ||
-            point.y > cMaxY ||
-            point.z < cMinZ ||
-            point.z > cMaxZ) {
-          continue;
-        }
-      }
-      final rotated = _rotate(point.x, point.y, point.z);
-      projected.add(
-        _ProjectedPoint(
-          offset: Offset(
-            center.dx + rotated.$1 * scale,
-            center.dy + rotated.$2 * scale,
-          ),
-          depth: rotated.$3,
-          intensity: point.intensity,
-        ),
-      );
-    }
-
-    projected.sort((left, right) => left.depth.compareTo(right.depth));
     _drawBoundingBox(canvas, center, scale);
 
     if (clipBox != null) {
@@ -549,34 +568,33 @@ class _VolumePainter extends CustomPainter {
       );
     }
 
-    final paint = Paint()..style = PaintingStyle.fill;
-    if (drawBoxes) {
-      final cubePixelSize = (_voxelSizeMm * scale).clamp(1.5, 24.0);
-      final halfCube = cubePixelSize / 2;
-      for (final point in projected) {
-        if (point.intensity < opacityThreshold) continue;
-        final alpha = (40 + point.intensity * 180).round().clamp(0, 255);
-        final gray = (point.intensity * 255).round().clamp(0, 255);
-        paint.color = Color.fromARGB(alpha, gray, gray, gray);
-        canvas.drawRect(
-          Rect.fromLTWH(
-            point.offset.dx - halfCube,
-            point.offset.dy - halfCube,
-            cubePixelSize,
-            cubePixelSize,
-          ),
-          paint,
-        );
-      }
-    } else {
-      for (final point in projected) {
-        if (point.intensity < opacityThreshold) continue;
-        final alpha = (40 + point.intensity * 180).round().clamp(0, 255);
-        final gray = (point.intensity * 255).round().clamp(0, 255);
-        paint.color = Color.fromARGB(alpha, gray, gray, gray);
-        canvas.drawCircle(point.offset, 1.15, paint);
-      }
-    }
+    final squareSize = drawBoxes
+        ? (_voxelSizeMm * scale).clamp(1.5, 24.0).toDouble()
+        : 2.0;
+    final count = projector.project(
+      volume,
+      rotationX: rotationX,
+      rotationY: rotationY,
+      scale: scale,
+      centerX: center.dx,
+      centerY: center.dy,
+      viewWidth: size.width,
+      viewHeight: size.height,
+      squareSize: squareSize,
+      threshold: opacityThreshold,
+      maxPoints: _pointLimit(squareSize),
+      bounds: clipBox == null
+          ? null
+          : PointCloudBounds(
+              minX: cMinX,
+              maxX: cMaxX,
+              minY: cMinY,
+              maxY: cMaxY,
+              minZ: cMinZ,
+              maxZ: cMaxZ,
+            ),
+    );
+    _drawScaledQuads(canvas, size, count);
 
     if (clipBox != null) {
       _drawClipBoxEdges(
@@ -595,7 +613,7 @@ class _VolumePainter extends CustomPainter {
     final labelPainter = TextPainter(
       text: TextSpan(
         text:
-            '${volume.sliceCount} slices | ${volume.points.length} sampled voxels | drag rotate, scroll zoom',
+            '${volume.sliceCount} slices | ${volume.pointCount} sampled voxels | drag rotate, scroll zoom',
         style: const TextStyle(color: Color(0xFFB8C7CD), fontSize: 11),
       ),
       textDirection: TextDirection.ltr,
@@ -603,6 +621,51 @@ class _VolumePainter extends CustomPainter {
       ellipsis: '...',
     )..layout(maxWidth: size.width - 16);
     labelPainter.paint(canvas, Offset(8, size.height - 22));
+  }
+
+  /// Draws the squares into a low-resolution image and stretches it to fit.
+  void _drawScaledQuads(Canvas canvas, Size size, int count) {
+    final width = (size.width * _renderScale).ceil();
+    final height = (size.height * _renderScale).ceil();
+    if (count == 0 || width <= 0 || height <= 0) return;
+    final recorder = ui.PictureRecorder();
+    final target = Canvas(recorder)..scale(_renderScale);
+    _drawQuads(target, count);
+    final picture = recorder.endRecording();
+    final image = picture.toImageSync(width, height);
+    picture.dispose();
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    canvas.drawImageRect(
+      image,
+      Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+      Rect.fromLTWH(0, 0, width / _renderScale, height / _renderScale),
+      Paint()..filterQuality = FilterQuality.low,
+    );
+    canvas.restore();
+    // The canvas keeps its own reference until the frame is drawn.
+    image.dispose();
+  }
+
+  void _drawQuads(Canvas canvas, int count) {
+    const batchSize = PointCloudProjector.quadsPerBatch;
+    final paint = Paint();
+    for (var start = 0; start < count; start += batchSize) {
+      final end = min(start + batchSize, count);
+      final vertices = ui.Vertices.raw(
+        ui.VertexMode.triangles,
+        Float32List.sublistView(projector.quadPositions, start * 8, end * 8),
+        colors: Int32List.sublistView(projector.quadColors, start * 4, end * 4),
+        indices: Uint16List.sublistView(
+          PointCloudProjector.quadIndices,
+          0,
+          (end - start) * 6,
+        ),
+      );
+      // BlendMode.dst uses the vertex colors and ignores the paint's color.
+      canvas.drawVertices(vertices, BlendMode.dst, paint);
+      vertices.dispose();
+    }
   }
 
   List<Offset> _clipCornerOffsets(
@@ -616,18 +679,20 @@ class _VolumePainter extends CustomPainter {
     double maxZ,
   ) {
     return [
-      (minX, minY, minZ),
-      (maxX, minY, minZ),
-      (maxX, maxY, minZ),
-      (minX, maxY, minZ),
-      (minX, minY, maxZ),
-      (maxX, minY, maxZ),
-      (maxX, maxY, maxZ),
-      (minX, maxY, maxZ),
-    ].map((c) {
-      final r = _rotate(c.$1, c.$2, c.$3);
-      return Offset(center.dx + r.$1 * scale, center.dy + r.$2 * scale);
-    }).toList(growable: false);
+          (minX, minY, minZ),
+          (maxX, minY, minZ),
+          (maxX, maxY, minZ),
+          (minX, maxY, minZ),
+          (minX, minY, maxZ),
+          (maxX, minY, maxZ),
+          (maxX, maxY, maxZ),
+          (minX, maxY, maxZ),
+        ]
+        .map((c) {
+          final r = _rotate(c.$1, c.$2, c.$3);
+          return Offset(center.dx + r.$1 * scale, center.dy + r.$2 * scale);
+        })
+        .toList(growable: false);
   }
 
   List<double> _clipCornerDepths(
@@ -819,6 +884,7 @@ class _VolumePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _VolumePainter oldDelegate) {
     return oldDelegate.volume != volume ||
+        oldDelegate.interacting != interacting ||
         oldDelegate.rotationX != rotationX ||
         oldDelegate.rotationY != rotationY ||
         oldDelegate.zoom != zoom ||
@@ -827,16 +893,4 @@ class _VolumePainter extends CustomPainter {
         oldDelegate.clipBox != clipBox ||
         oldDelegate.drawBoxes != drawBoxes;
   }
-}
-
-class _ProjectedPoint {
-  const _ProjectedPoint({
-    required this.offset,
-    required this.depth,
-    required this.intensity,
-  });
-
-  final Offset offset;
-  final double depth;
-  final double intensity;
 }

@@ -2,10 +2,9 @@ import 'dart:typed_data';
 
 import 'package:dicom_viewer/dicom/import/dicom_import_source.dart';
 
-Future<Uint8List> readImportFileBytes(String path) {
-  throw UnsupportedError('Path-based file access is not available here.');
-}
+/// Returns null when the file cannot be read.
+Uint8List? readImportFileBytesSync(String path) => null;
 
-Future<List<DicomImportSource>> readImportDirectorySources(String path) {
+Future<List<DicomImportSource>> listImportDirectorySources(String path) {
   throw UnsupportedError('Recursive folder import is not available here.');
 }

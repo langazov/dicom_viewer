@@ -65,6 +65,7 @@ class SliceImageView extends StatefulWidget {
     this.sliceLabel,
     this.tool = SliceImageTool.none,
     this.measurementUnitMm = 1,
+    this.sliceId,
   });
 
   final SliceDisplayBuffer buffer;
@@ -90,6 +91,10 @@ class SliceImageView extends StatefulWidget {
   final String? sliceLabel;
   final SliceImageTool tool;
   final double measurementUnitMm;
+
+  /// Identifies the displayed slice. Measurements are cleared when it changes,
+  /// but kept when only the rendering of the same slice does.
+  final Object? sliceId;
 
   @override
   State<SliceImageView> createState() => _SliceImageViewState();
@@ -129,11 +134,13 @@ class _SliceImageViewState extends State<SliceImageView> {
   @override
   void didUpdateWidget(covariant SliceImageView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.buffer != widget.buffer) {
+    if (oldWidget.sliceId != widget.sliceId) {
       _distances.clear();
       _angles.clear();
       _draftPoints.clear();
       _crosshair = null;
+    }
+    if (oldWidget.buffer != widget.buffer) {
       _decodeImage();
     }
     if (oldWidget.tool != widget.tool) {

@@ -10,6 +10,7 @@ class ViewerToolbar extends StatelessWidget implements PreferredSizeWidget {
     required this.onLayoutChanged,
     required this.onToolChanged,
     this.onCancelImport,
+    this.compact = false,
   });
 
   final ViewerState state;
@@ -19,13 +20,18 @@ class ViewerToolbar extends StatelessWidget implements PreferredSizeWidget {
   final ValueChanged<ViewerTool> onToolChanged;
   final VoidCallback? onCancelImport;
 
+  /// Drops the title and most labels, for phone-width windows.
+  final bool compact;
+
+  static const double height = 64;
+
   @override
-  Size get preferredSize => const Size.fromHeight(64);
+  Size get preferredSize => const Size.fromHeight(height);
 
   @override
   Widget build(BuildContext context) {
     return AppBar(
-      title: const Text('DICOM Viewer'),
+      title: compact ? null : const Text('DICOM Viewer'),
       actions: [
         if (state.isImporting) ...[
           OutlinedButton.icon(
@@ -38,14 +44,20 @@ class ViewerToolbar extends StatelessWidget implements PreferredSizeWidget {
             ),
           ),
           const SizedBox(width: 8),
-          FilledButton.icon(
-            onPressed: null,
-            icon: const SizedBox.square(
+          if (compact)
+            const SizedBox.square(
               dimension: 16,
               child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          else
+            FilledButton.icon(
+              onPressed: null,
+              icon: const SizedBox.square(
+                dimension: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              label: const Text('Importing'),
             ),
-            label: const Text('Importing'),
-          ),
         ] else
           PopupMenuButton<_ImportAction>(
             tooltip: 'Import DICOM data',
@@ -76,11 +88,16 @@ class ViewerToolbar extends StatelessWidget implements PreferredSizeWidget {
               ),
             ],
             child: AbsorbPointer(
-              child: FilledButton.icon(
-                onPressed: () {},
-                icon: const Icon(Icons.file_open, size: 18),
-                label: const Text('Import'),
-              ),
+              child: compact
+                  ? IconButton.filled(
+                      onPressed: () {},
+                      icon: const Icon(Icons.file_open, size: 18),
+                    )
+                  : FilledButton.icon(
+                      onPressed: () {},
+                      icon: const Icon(Icons.file_open, size: 18),
+                      label: const Text('Import'),
+                    ),
             ),
           ),
         const SizedBox(width: 12),
@@ -102,7 +119,11 @@ class ViewerToolbar extends StatelessWidget implements PreferredSizeWidget {
           onSelectionChanged: (selection) => onLayoutChanged(selection.first),
         ),
         const SizedBox(width: 12),
-        _ToolMenu(activeTool: state.activeTool, onToolChanged: onToolChanged),
+        _ToolMenu(
+          activeTool: state.activeTool,
+          onToolChanged: onToolChanged,
+          showLabel: !compact,
+        ),
         const SizedBox(width: 12),
       ],
     );
@@ -112,10 +133,15 @@ class ViewerToolbar extends StatelessWidget implements PreferredSizeWidget {
 enum _ImportAction { files, directory }
 
 class _ToolMenu extends StatelessWidget {
-  const _ToolMenu({required this.activeTool, required this.onToolChanged});
+  const _ToolMenu({
+    required this.activeTool,
+    required this.onToolChanged,
+    required this.showLabel,
+  });
 
   final ViewerTool activeTool;
   final ValueChanged<ViewerTool> onToolChanged;
+  final bool showLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -139,8 +165,10 @@ class _ToolMenu extends StatelessWidget {
         child: Row(
           children: [
             const Icon(Icons.tune, size: 20),
-            const SizedBox(width: 8),
-            Text(_toolLabel(activeTool)),
+            if (showLabel) ...[
+              const SizedBox(width: 8),
+              Text(_toolLabel(activeTool)),
+            ],
           ],
         ),
       ),

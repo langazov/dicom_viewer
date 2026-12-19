@@ -31,7 +31,8 @@ class SeriesThumbnailBuilder {
   final PixelDecoder decoder;
   final SliceDisplayMapper mapper;
 
-  SeriesThumbnail? build(DicomSeries series) {
+  /// The instance a thumbnail is made from: the middle of the series.
+  static DicomInstance? representativeInstance(DicomSeries series) {
     if (series.instances.isEmpty) {
       return null;
     }
@@ -44,7 +45,21 @@ class SeriesThumbnailBuilder {
         }
         return a.filePath.compareTo(b.filePath);
       });
-    final middle = sorted[sorted.length ~/ 2];
+    return sorted[sorted.length ~/ 2];
+  }
+
+  SeriesThumbnail? build(DicomSeries series) {
+    final middle = representativeInstance(series);
+    if (middle == null) {
+      return null;
+    }
+    return buildFromInstance(series.instanceUid, middle);
+  }
+
+  SeriesThumbnail? buildFromInstance(
+    String seriesInstanceUid,
+    DicomInstance middle,
+  ) {
     final bytes = middle.pixelDataBytes;
     if (bytes == null) {
       return null;
@@ -52,7 +67,10 @@ class SeriesThumbnailBuilder {
     final metadata = middle.metadata;
     final DecodedSlice decoded;
     if (metadata.pixelData.isColor) {
-      decoded = decoder.decodeNativeColor(metadata: metadata, pixelBytes: bytes);
+      decoded = decoder.decodeNativeColor(
+        metadata: metadata,
+        pixelBytes: bytes,
+      );
     } else if (metadata.pixelData.isPaletteColor) {
       decoded = decoder.decodePaletteColor(
         metadata: metadata,
@@ -66,7 +84,8 @@ class SeriesThumbnailBuilder {
       );
     }
     final windowLevel = _windowLevel(middle, decoded);
-    final invert = metadata.pixelData.photometricInterpretation == 'MONOCHROME1';
+    final invert =
+        metadata.pixelData.photometricInterpretation == 'MONOCHROME1';
     final buffer = mapper.mapToRgba(
       slice: decoded,
       windowLevel: windowLevel,
@@ -79,7 +98,7 @@ class SeriesThumbnailBuilder {
       targetSize,
     );
     return SeriesThumbnail(
-      seriesInstanceUid: series.instanceUid,
+      seriesInstanceUid: seriesInstanceUid,
       rgba: scaled,
       width: targetSize,
       height: targetSize,
@@ -105,7 +124,7 @@ class SeriesThumbnailBuilder {
     return output;
   }
 
-  WindowLevel _windowLevel(DicomInstance instance, dynamic decoded) {
+  WindowLevel _windowLevel(DicomInstance instance, DecodedSlice decoded) {
     final center = instance.metadata.windowCenter;
     final width = instance.metadata.windowWidth;
     if (center != null && width != null && width > 0) {

@@ -8,6 +8,8 @@ import 'package:dicom_viewer/viewer/widgets/viewer_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support_series.dart';
+
 DicomInstance _buildInstance({
   required String sop,
   required int number,
@@ -126,7 +128,7 @@ void main() {
     await tester.tap(find.byTooltip('Import DICOM data'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Import files'));
-    await tester.pumpAndSettle();
+    await settleWithImages(tester);
 
     // Select the series.
     await tester.tap(find.text('T1'));

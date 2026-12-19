@@ -1,14 +1,19 @@
+import 'dart:async';
+
 import 'package:dicom_viewer/dicom/domain/dicom_models.dart';
-import 'package:dicom_viewer/dicom/pixel/pixel_decode_service.dart';
 import 'package:dicom_viewer/dicom/pixel/pixel_decode_service_locator.dart';
 import 'package:dicom_viewer/viewer/rendering/mpr_sampler.dart';
-import 'package:dicom_viewer/viewer/rendering/slice_display_mapper.dart';
+import 'package:dicom_viewer/viewer/rendering/series_volume_service.dart';
+import 'package:dicom_viewer/viewer/rendering/slice_buffer_controller.dart';
+import 'package:dicom_viewer/viewer/rendering/slice_render_settings.dart';
 import 'package:dicom_viewer/viewer/rendering/voxel_volume.dart';
 import 'package:dicom_viewer/viewer/rendering/window_level.dart';
 import 'package:dicom_viewer/viewer/state/viewer_state.dart';
+import 'package:dicom_viewer/viewer/state/viewer_state_selector.dart';
 import 'package:dicom_viewer/viewer/widgets/mpr_view.dart';
 import 'package:dicom_viewer/viewer/widgets/slice_image_view.dart';
 import 'package:dicom_viewer/viewer/widgets/volume_view.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 class ViewportGrid extends StatelessWidget {
@@ -25,7 +30,7 @@ class ViewportGrid extends StatelessWidget {
     required this.onWindowLevelChanged,
   });
 
-  final ViewerState state;
+  final ValueListenable<ViewerState> state;
   final ValueChanged<int> onSliceChanged;
   final ValueChanged<ActiveViewport> onViewportSelected;
   final ValueChanged<double> onZoomChanged;
@@ -37,8 +42,17 @@ class ViewportGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (state.layout == ViewportLayout.single) {
-      return _viewportTile(viewport: state.activeViewport, forceSelected: true);
+    return ViewerStateSelector(
+      state: state,
+      select: (s) => (s.layout, s.activeViewport),
+      builder: (context, current) => _buildLayout(current),
+    );
+  }
+
+  Widget _buildLayout(ViewerState current) {
+    final active = current.activeViewport;
+    if (current.layout == ViewportLayout.single) {
+      return _viewportTile(viewport: active, selected: true);
     }
 
     return GridView.count(
@@ -47,28 +61,66 @@ class ViewportGrid extends StatelessWidget {
       crossAxisSpacing: 8,
       mainAxisSpacing: 8,
       children: [
-        _viewportTile(viewport: ActiveViewport.axial),
-        _viewportTile(viewport: ActiveViewport.sagittal),
-        _viewportTile(viewport: ActiveViewport.coronal),
-        _viewportTile(viewport: ActiveViewport.volume3d),
+        _viewportTile(
+          viewport: ActiveViewport.axial,
+          selected: active == ActiveViewport.axial,
+        ),
+        _viewportTile(
+          viewport: ActiveViewport.sagittal,
+          selected: active == ActiveViewport.sagittal,
+        ),
+        _viewportTile(
+          viewport: ActiveViewport.coronal,
+          selected: active == ActiveViewport.coronal,
+        ),
+        _viewportTile(
+          viewport: ActiveViewport.volume3d,
+          selected: active == ActiveViewport.volume3d,
+        ),
       ],
     );
   }
 
   Widget _viewportTile({
     required ActiveViewport viewport,
-    bool forceSelected = false,
+    required bool selected,
   }) {
     return _ViewportTile(
       title: _titleFor(viewport),
       subtitle: _subtitleFor(viewport),
-      selected: forceSelected || state.activeViewport == viewport,
+      selected: selected,
       onTap: () => onViewportSelected(viewport),
-      child: _contentFor(viewport),
+      child: ViewerStateSelector(
+        state: state,
+        select: (s) => _contentInputs(s, viewport),
+        builder: (context, current) => _contentFor(viewport, current),
+      ),
     );
   }
 
-  Widget _contentFor(ActiveViewport viewport) {
+  /// Every field the content of [viewport] reads. Changes to anything else,
+  /// such as another viewport's zoom, do not rebuild it.
+  Object _contentInputs(ViewerState s, ActiveViewport viewport) {
+    final selected = s.activeViewport == viewport;
+    final shared = (s.selectedSeries, selected, s.transformFor(viewport));
+    if (viewport == ActiveViewport.volume3d) {
+      return shared;
+    }
+    final index = switch (viewport) {
+      ActiveViewport.sagittal => s.sagittalIndex,
+      ActiveViewport.coronal => s.coronalIndex,
+      _ => s.sliceIndex,
+    };
+    return (
+      shared,
+      index,
+      selected ? s.activeTool : null,
+      s.smoothing,
+      _renderSettings(s, invert: s.invert),
+    );
+  }
+
+  Widget _contentFor(ActiveViewport viewport, ViewerState state) {
     return switch (viewport) {
       ActiveViewport.axial => _AxialSliceContent(
         state: state,
@@ -218,7 +270,24 @@ class _ViewportTile extends StatelessWidget {
   }
 }
 
-class _AxialSliceContent extends StatelessWidget {
+SliceRenderSettings _renderSettings(ViewerState state, {required bool invert}) {
+  return SliceRenderSettings(
+    windowCenter: state.windowCenter,
+    windowWidth: state.windowWidth,
+    invert: invert,
+    contrast: state.imageContrast,
+    brightness: state.imageBrightness,
+    filterMode: state.imageFilterMode,
+    bilateralRadius: state.bilateralRadius,
+    bilateralSigma: state.bilateralSigma,
+    sharpenAmount: state.sharpenAmount,
+    anisotropicIterations: state.anisotropicIterations,
+    anisotropicKappa: state.anisotropicKappa,
+    edgeUpscaleStrength: state.edgeUpscaleStrength,
+  );
+}
+
+class _AxialSliceContent extends StatefulWidget {
   const _AxialSliceContent({
     required this.state,
     required this.viewport,
@@ -242,9 +311,25 @@ class _AxialSliceContent extends StatelessWidget {
   final ValueChanged<WindowLevel> onWindowLevelChanged;
 
   @override
+  State<_AxialSliceContent> createState() => _AxialSliceContentState();
+}
+
+class _AxialSliceContentState extends State<_AxialSliceContent> {
+  late final _controller = SliceBufferController(
+    onBufferReady: () => setState(() {}),
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final selected = state.activeViewport == viewport;
-    final transform = state.transformFor(viewport);
+    final state = widget.state;
+    final selected = state.activeViewport == widget.viewport;
+    final transform = state.transformFor(widget.viewport);
     final instance = state.selectedInstance;
     if (instance == null) {
       return const _ViewportMessage(message: 'No series selected');
@@ -262,35 +347,20 @@ class _AxialSliceContent extends StatelessWidget {
         center: state.windowCenter,
         width: state.windowWidth,
       );
-      final decoded = pixelDecodeService.decode(
-        PixelDecodeRequest(
-          instance: instance,
-          windowCenter: effectiveWindowLevel.center,
-          windowWidth: effectiveWindowLevel.width,
-        ),
-      );
+      final decoded = pixelDecodeService.decode(instance);
       final invert =
           instance.metadata.pixelData.photometricInterpretation ==
               'MONOCHROME1' ||
           state.invert;
-      final buffer = const SliceDisplayMapper().mapToRgba(
-        slice: decoded,
-        windowLevel: effectiveWindowLevel,
-        invert: invert,
-        contrast: state.imageContrast,
-        brightness: state.imageBrightness,
-        filterMode: state.imageFilterMode,
-        bilateralRadius: state.bilateralRadius,
-        bilateralSigma: state.bilateralSigma,
-        sharpenAmount: state.sharpenAmount,
-        anisotropicIterations: state.anisotropicIterations,
-        anisotropicKappa: state.anisotropicKappa,
-        edgeUpscaleStrength: state.edgeUpscaleStrength,
+      final buffer = _controller.bufferFor(
+        decoded,
+        _renderSettings(state, invert: invert),
       );
 
       return MouseRegion(
         child: SliceImageView(
           buffer: buffer,
+          sliceId: instance,
           pixelAspectRatio: _pixelAspectRatio(instance.metadata),
           orientationCorners: ViewOrientationCorners.axial,
           windowCenter: state.windowCenter,
@@ -305,18 +375,18 @@ class _AxialSliceContent extends StatelessWidget {
               ? _sliceToolFor(state.activeTool)
               : SliceImageTool.none,
           measurementUnitMm: _measurementUnitMm(instance.metadata),
-          onZoomChanged: selected ? onZoomChanged : null,
-          onPanChanged: selected ? onPanChanged : null,
-          onInvertToggled: onInvertToggled,
-          onResetRequested: selected ? onResetViewport : null,
-          onFitRequested: selected ? onFitViewport : null,
+          onZoomChanged: selected ? widget.onZoomChanged : null,
+          onPanChanged: selected ? widget.onPanChanged : null,
+          onInvertToggled: widget.onInvertToggled,
+          onResetRequested: selected ? widget.onResetViewport : null,
+          onFitRequested: selected ? widget.onFitViewport : null,
           onWindowLevelDrag:
               selected && state.activeTool == ViewerTool.windowLevel
               ? (delta) {
                   final center = effectiveWindowLevel.center + delta.dy * 0.5;
                   final width = (effectiveWindowLevel.width + delta.dx * 0.5)
                       .clamp(1.0, double.infinity);
-                  onWindowLevelChanged(
+                  widget.onWindowLevelChanged(
                     WindowLevel(center: center, width: width),
                   );
                 }
@@ -325,7 +395,7 @@ class _AxialSliceContent extends StatelessWidget {
               ? (delta) {
                   final max = state.selectedSeriesInstanceCount - 1;
                   if (max >= 0) {
-                    onSliceChanged(
+                    widget.onSliceChanged(
                       (state.sliceIndex + delta).clamp(0, max),
                     );
                   }
@@ -379,17 +449,24 @@ class _ViewportMessage extends StatelessWidget {
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 260),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.image_search, size: 42, color: Color(0xFF6E858E)),
-            const SizedBox(height: 12),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Color(0xFFB8C7CD)),
-            ),
-          ],
+        // Phone viewports can be shorter than a wrapped message.
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.image_search,
+                size: 42,
+                color: Color(0xFF6E858E),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Color(0xFFB8C7CD)),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -465,52 +542,58 @@ class _MprPlaneContent extends StatefulWidget {
 
 class _MprPlaneContentState extends State<_MprPlaneContent> {
   VoxelVolume? _volume;
-  String? _lastSeriesId;
   Object? _error;
+  int _buildGeneration = 0;
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _rebuildIfNeeded();
+  void initState() {
+    super.initState();
+    _buildVolume();
   }
 
   @override
   void didUpdateWidget(covariant _MprPlaneContent oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.state.selectedSeriesId != widget.state.selectedSeriesId) {
-      _rebuildIfNeeded();
+    if (!identical(
+      oldWidget.state.selectedSeries,
+      widget.state.selectedSeries,
+    )) {
+      _buildVolume();
     }
   }
 
-  void _rebuildIfNeeded() {
+  /// Runs before build, so synchronous results need no setState.
+  void _buildVolume() {
+    final generation = _buildGeneration += 1;
+    _volume = null;
+    _error = null;
     final series = widget.state.selectedSeries;
-    if (series == null) {
-      if (_lastSeriesId != null) {
-        setState(() {
-          _volume = null;
-          _lastSeriesId = null;
-          _error = null;
-        });
-      }
-      return;
-    }
-    if (_lastSeriesId == series.instanceUid) {
-      return;
-    }
+    if (series == null) return;
     try {
-      final volume = const VoxelVolumeBuilder().build(series);
-      setState(() {
-        _volume = volume;
-        _lastSeriesId = series.instanceUid;
-        _error = null;
-      });
+      final result = seriesVolumeService.volumeFor(series);
+      if (result is Future<VoxelVolume>) {
+        unawaited(_awaitVolume(result, generation));
+      } else {
+        _volume = result;
+      }
     } on Object catch (error) {
-      setState(() {
-        _volume = null;
-        _lastSeriesId = series.instanceUid;
-        _error = error;
-      });
+      _error = error;
     }
+  }
+
+  Future<void> _awaitVolume(Future<VoxelVolume> pending, int generation) async {
+    VoxelVolume? volume;
+    Object? failure;
+    try {
+      volume = await pending;
+    } on Object catch (error) {
+      failure = error;
+    }
+    if (!mounted || generation != _buildGeneration) return;
+    setState(() {
+      _volume = volume;
+      _error = failure;
+    });
   }
 
   @override
@@ -557,11 +640,11 @@ class _MprPlaneContentState extends State<_MprPlaneContent> {
       onFitRequested: selected ? widget.onFitViewport : null,
       onSliceScrolled: selected
           ? (delta) => widget.onSliceIndexChanged(
-                (widget.normalIndex + delta).clamp(
-                  0,
-                  _maxNormalForPlane(widget.state, widget.plane),
-                ),
-              )
+              (widget.normalIndex + delta).clamp(
+                0,
+                _maxNormalForPlane(widget.state, widget.plane),
+              ),
+            )
           : null,
       tool: selected
           ? _sliceToolFor(widget.state.activeTool)
@@ -580,7 +663,6 @@ int _maxNormalForPlane(ViewerState state, MprPlane plane) {
     MprPlane.axial => series.instances.length - 1,
   };
 }
-
 
 ActiveViewport _viewportForPlane(MprPlane plane) {
   return switch (plane) {

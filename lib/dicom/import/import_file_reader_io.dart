@@ -3,11 +3,16 @@ import 'dart:typed_data';
 
 import 'package:dicom_viewer/dicom/import/dicom_import_source.dart';
 
-Future<Uint8List> readImportFileBytes(String path) {
-  return File(path).readAsBytes();
+/// Returns null when the file cannot be read.
+Uint8List? readImportFileBytesSync(String path) {
+  try {
+    return File(path).readAsBytesSync();
+  } on FileSystemException {
+    return null;
+  }
 }
 
-Future<List<DicomImportSource>> readImportDirectorySources(String path) async {
+Future<List<DicomImportSource>> listImportDirectorySources(String path) async {
   final directory = Directory(path);
   final sources = <DicomImportSource>[];
 
@@ -22,16 +27,7 @@ Future<List<DicomImportSource>> readImportDirectorySources(String path) async {
       continue;
     }
 
-    try {
-      sources.add(
-        DicomImportSource(
-          filePath: entity.path,
-          bytes: await entity.readAsBytes(),
-        ),
-      );
-    } on FileSystemException {
-      continue;
-    }
+    sources.add(DicomImportSource(filePath: entity.path));
   }
 
   sources.sort((left, right) => left.filePath.compareTo(right.filePath));

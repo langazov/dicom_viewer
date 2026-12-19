@@ -1,8 +1,11 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:dicom_viewer/dicom/import/dicom_import_runner.dart';
 import 'package:dicom_viewer/dicom/import/dicom_import_service.dart';
 import 'package:dicom_viewer/dicom/import/dicom_import_source.dart';
+import 'package:dicom_viewer/dicom/import/import_file_reader.dart';
 import 'package:dicom_viewer/dicom/parsing/dicom_tag.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -88,6 +91,25 @@ void main() {
     expect(result.importedInstances, hasLength(1));
     expect(result.skippedFiles, isEmpty);
     expect(result.hasFailures, isFalse);
+  });
+
+  test('reads files from their paths when no bytes are given', () async {
+    final directory = await Directory.systemTemp.createTemp('dicom_import');
+    addTearDown(() => directory.delete(recursive: true));
+    File('${directory.path}/slice.dcm').writeAsBytesSync(
+      _dicomBytes(instanceNumber: 1, sopInstanceUid: '1.2.3.1'),
+    );
+    File('${directory.path}/.DS_Store').writeAsBytesSync([0]);
+
+    final sources = await listImportDirectorySources(directory.path);
+    expect(sources.single.bytes, isNull);
+
+    final result = await const DicomImportRunner().importSources([
+      ...sources,
+      DicomImportSource(filePath: '${directory.path}/missing.dcm'),
+    ]);
+    expect(result.importedInstances, hasLength(1));
+    expect(result.skippedFiles.single.reason, 'File could not be read.');
   });
 }
 

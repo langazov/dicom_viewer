@@ -1816,6 +1816,26 @@ abstract class _$DicomDatabase extends GeneratedDatabase {
   late final $SeriesTableTable seriesTable = $SeriesTableTable(this);
   late final $InstancesTable instances = $InstancesTable(this);
   late final $AnnotationsTable annotations = $AnnotationsTable(this);
+  late final Index studiesPatient = Index(
+    'studies_patient',
+    'CREATE INDEX studies_patient ON studies (patient_id)',
+  );
+  late final Index seriesStudy = Index(
+    'series_study',
+    'CREATE INDEX series_study ON series_table (study_instance_uid)',
+  );
+  late final Index instancesSeries = Index(
+    'instances_series',
+    'CREATE INDEX instances_series ON instances (series_instance_uid)',
+  );
+  late final Index instancesStudy = Index(
+    'instances_study',
+    'CREATE INDEX instances_study ON instances (study_instance_uid)',
+  );
+  late final Index annotationsSeries = Index(
+    'annotations_series',
+    'CREATE INDEX annotations_series ON annotations (series_instance_uid)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -1826,6 +1846,11 @@ abstract class _$DicomDatabase extends GeneratedDatabase {
     seriesTable,
     instances,
     annotations,
+    studiesPatient,
+    seriesStudy,
+    instancesSeries,
+    instancesStudy,
+    annotationsSeries,
   ];
 }
 

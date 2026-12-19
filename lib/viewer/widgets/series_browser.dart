@@ -19,7 +19,8 @@ class SeriesBrowser extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ColoredBox(
+    // Material rather than ColoredBox: list tiles paint on the nearest one.
+    return Material(
       color: const Color(0xFF171D21),
       child: Padding(
         padding: const EdgeInsets.all(12),

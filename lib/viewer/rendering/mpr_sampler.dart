@@ -36,12 +36,11 @@ class MprSampler {
     final height = _planeHeight(volume, plane);
     switch (plane) {
       case MprPlane.axial:
-        for (var y = 0; y < height; y += 1) {
-          for (var x = 0; x < width; x += 1) {
-            values[y * width + x] =
-                volume.values[(n * volume.height + y) * volume.width + x];
-          }
-        }
+        volume.copyRun(
+          values,
+          start: n * width * height,
+          count: width * height,
+        );
         return MprSlice(
           plane: plane,
           normalIndex: n,
@@ -52,11 +51,15 @@ class MprSampler {
           spacingY: volume.spacingY,
         );
       case MprPlane.sagittal:
-        for (var y = 0; y < height; y += 1) {
-          for (var d = 0; d < width; d += 1) {
-            values[y * width + d] =
-                volume.values[(d * volume.height + y) * volume.width + n];
-          }
+        for (var d = 0; d < width; d += 1) {
+          volume.copyRun(
+            values,
+            start: d * height * volume.width + n,
+            stride: volume.width,
+            count: height,
+            outputStart: d,
+            outputStride: width,
+          );
         }
         return MprSlice(
           plane: plane,
@@ -68,11 +71,13 @@ class MprSampler {
           spacingY: volume.spacingY,
         );
       case MprPlane.coronal:
-        for (var z = 0; z < volume.depth; z += 1) {
-          for (var x = 0; x < volume.width; x += 1) {
-            values[z * volume.width + x] =
-                volume.values[(z * volume.height + n) * volume.width + x];
-          }
+        for (var z = 0; z < height; z += 1) {
+          volume.copyRun(
+            values,
+            start: (z * volume.height + n) * width,
+            count: width,
+            outputStart: z * width,
+          );
         }
         return MprSlice(
           plane: plane,

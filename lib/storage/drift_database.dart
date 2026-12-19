@@ -1,4 +1,5 @@
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'package:dicom_viewer/dicom/domain/dicom_models.dart';
 import 'package:dicom_viewer/storage/study_repository.dart';
@@ -14,6 +15,7 @@ class Patients extends Table {
   Set<Column> get primaryKey => {id};
 }
 
+@TableIndex(name: 'studies_patient', columns: {#patientId})
 class Studies extends Table {
   TextColumn get instanceUid => text()();
   TextColumn get patientId => text()();
@@ -24,6 +26,7 @@ class Studies extends Table {
   Set<Column> get primaryKey => {instanceUid};
 }
 
+@TableIndex(name: 'series_study', columns: {#studyInstanceUid})
 class SeriesTable extends Table {
   TextColumn get instanceUid => text()();
   TextColumn get studyInstanceUid => text()();
@@ -34,6 +37,8 @@ class SeriesTable extends Table {
   Set<Column> get primaryKey => {instanceUid};
 }
 
+@TableIndex(name: 'instances_series', columns: {#seriesInstanceUid})
+@TableIndex(name: 'instances_study', columns: {#studyInstanceUid})
 class Instances extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get studyInstanceUid => text()();
@@ -45,6 +50,7 @@ class Instances extends Table {
   BlobColumn get pixelData => blob().nullable()();
 }
 
+@TableIndex(name: 'annotations_series', columns: {#seriesInstanceUid})
 class Annotations extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get seriesInstanceUid => text()();
@@ -59,17 +65,48 @@ class DicomDatabase extends _$DicomDatabase {
   DicomDatabase(super.executor);
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
-  MigrationStrategy get migration =>
-      MigrationStrategy(onCreate: (m) => m.createAll());
+  MigrationStrategy get migration => MigrationStrategy(
+    onCreate: (m) => m.createAll(),
+    onUpgrade: (m, from, to) async {
+      if (from < 2) {
+        await m.createIndex(studiesPatient);
+        await m.createIndex(seriesStudy);
+        await m.createIndex(instancesSeries);
+        await m.createIndex(instancesStudy);
+        await m.createIndex(annotationsSeries);
+      }
+    },
+  );
 }
 
 class DriftStudyRepository implements StudyRepository {
-  DriftStudyRepository(this._db);
+  DriftStudyRepository(this._db, {this.storePixelData = kIsWeb});
 
   final DicomDatabase _db;
+
+  /// Whether to copy pixel data into the database. Off by default where
+  /// `filePath` can be read again; browsers have no such path.
+  final bool storePixelData;
+
+  Future<Map<String, int>> _countBy(
+    TableInfo<Table, dynamic> table,
+    GeneratedColumn<String> column, [
+    Expression<bool>? filter,
+  ]) async {
+    final count = countAll();
+    final query = _db.selectOnly(table)
+      ..addColumns([column, count])
+      ..groupBy([column]);
+    if (filter != null) {
+      query.where(filter);
+    }
+    return {
+      for (final row in await query.get()) row.read(column)!: row.read(count)!,
+    };
+  }
 
   @override
   Future<void> close() => _db.close();
@@ -102,20 +139,19 @@ class DriftStudyRepository implements StudyRepository {
     final studies = await (_db.select(
       _db.studies,
     )..where((s) => s.patientId.equals(patientId))).get();
-    final seriesList = <SeriesTableData>[];
-    final instanceList = <Instance>[];
-    for (final study in studies) {
-      final seriesForStudy = await (_db.select(
-        _db.seriesTable,
-      )..where((s) => s.studyInstanceUid.equals(study.instanceUid))).get();
-      seriesList.addAll(seriesForStudy);
-      for (final series in seriesForStudy) {
-        final instancesForSeries = await (_db.select(
+    final seriesList =
+        await (_db.select(_db.seriesTable)..where(
+              (s) => s.studyInstanceUid.isIn(studies.map((s) => s.instanceUid)),
+            ))
+            .get();
+    // One indexed query per series: a patient can have more series than the
+    // number of variables SQLite allows in a single statement.
+    final instancesBySeries = <String, List<Instance>>{
+      for (final series in seriesList)
+        series.instanceUid: await (_db.select(
           _db.instances,
-        )..where((i) => i.seriesInstanceUid.equals(series.instanceUid))).get();
-        instanceList.addAll(instancesForSeries);
-      }
-    }
+        )..where((i) => i.seriesInstanceUid.equals(series.instanceUid))).get(),
+    };
     return StoredDicomImport(
       patient: StoredDicomPatient(
         id: patientId,
@@ -143,13 +179,12 @@ class DriftStudyRepository implements StudyRepository {
               studyInstanceUid: s.studyInstanceUid,
               description: s.description,
               modality: s.modality,
-              instanceCount: instanceList
-                  .where((i) => i.seriesInstanceUid == s.instanceUid)
-                  .length,
+              instanceCount: instancesBySeries[s.instanceUid]!.length,
             ),
           )
           .toList(growable: false),
-      instances: instanceList
+      instances: instancesBySeries.values
+          .expand((instances) => instances)
           .map(
             (i) => StoredDicomInstance(
               id: i.id,
@@ -169,20 +204,16 @@ class DriftStudyRepository implements StudyRepository {
   @override
   Future<List<StoredDicomPatient>> listPatients() async {
     final patients = await _db.select(_db.patients).get();
-    final result = <StoredDicomPatient>[];
-    for (final p in patients) {
-      final studies = await (_db.select(
-        _db.studies,
-      )..where((s) => s.patientId.equals(p.id))).get();
-      result.add(
-        StoredDicomPatient(
-          id: p.id,
-          displayName: p.displayName,
-          studyCount: studies.length,
-        ),
-      );
-    }
-    return result;
+    final studyCounts = await _countBy(_db.studies, _db.studies.patientId);
+    return patients
+        .map(
+          (p) => StoredDicomPatient(
+            id: p.id,
+            displayName: p.displayName,
+            studyCount: studyCounts[p.id] ?? 0,
+          ),
+        )
+        .toList(growable: false);
   }
 
   @override
@@ -192,6 +223,11 @@ class DriftStudyRepository implements StudyRepository {
     final series = await (_db.select(
       _db.seriesTable,
     )..where((s) => s.studyInstanceUid.equals(studyInstanceUid))).get();
+    final instanceCounts = await _countBy(
+      _db.instances,
+      _db.instances.seriesInstanceUid,
+      _db.instances.studyInstanceUid.equals(studyInstanceUid),
+    );
     return series
         .map((s) {
           return StoredDicomSeries(
@@ -199,7 +235,7 @@ class DriftStudyRepository implements StudyRepository {
             studyInstanceUid: s.studyInstanceUid,
             description: s.description,
             modality: s.modality,
-            instanceCount: 0,
+            instanceCount: instanceCounts[s.instanceUid] ?? 0,
           );
         })
         .toList(growable: false);
@@ -210,23 +246,22 @@ class DriftStudyRepository implements StudyRepository {
     final studies = await (_db.select(
       _db.studies,
     )..where((s) => s.patientId.equals(patientId))).get();
-    final result = <StoredDicomStudy>[];
-    for (final s in studies) {
-      final series = await (_db.select(
-        _db.seriesTable,
-      )..where((sr) => sr.studyInstanceUid.equals(s.instanceUid))).get();
-      result.add(
-        StoredDicomStudy(
-          instanceUid: s.instanceUid,
-          patientId: patientId,
-          patientName: '',
-          description: s.description,
-          studyDate: s.studyDate,
-          seriesCount: series.length,
-        ),
-      );
-    }
-    return result;
+    final seriesCounts = await _countBy(
+      _db.seriesTable,
+      _db.seriesTable.studyInstanceUid,
+    );
+    return studies
+        .map(
+          (s) => StoredDicomStudy(
+            instanceUid: s.instanceUid,
+            patientId: patientId,
+            patientName: '',
+            description: s.description,
+            studyDate: s.studyDate,
+            seriesCount: seriesCounts[s.instanceUid] ?? 0,
+          ),
+        )
+        .toList(growable: false);
   }
 
   @override
@@ -267,21 +302,22 @@ class DriftStudyRepository implements StudyRepository {
                   _db.instances,
                 )..where((i) => i.seriesInstanceUid.equals(series.instanceUid)))
                 .go();
-            for (final instance in series.instances) {
-              await _db
-                  .into(_db.instances)
-                  .insert(
-                    InstancesCompanion.insert(
-                      studyInstanceUid: study.instanceUid,
-                      seriesInstanceUid: series.instanceUid,
-                      sopInstanceUid: instance.sopInstanceUid,
-                      instanceNumber: Value(instance.instanceNumber),
-                      filePath: instance.filePath,
-                      transferSyntaxUid: instance.metadata.transferSyntax.uid,
-                      pixelData: Value(instance.pixelDataBytes),
+            await _db.batch((batch) {
+              batch.insertAll(_db.instances, [
+                for (final instance in series.instances)
+                  InstancesCompanion.insert(
+                    studyInstanceUid: study.instanceUid,
+                    seriesInstanceUid: series.instanceUid,
+                    sopInstanceUid: instance.sopInstanceUid,
+                    instanceNumber: Value(instance.instanceNumber),
+                    filePath: instance.filePath,
+                    transferSyntaxUid: instance.metadata.transferSyntax.uid,
+                    pixelData: Value(
+                      storePixelData ? instance.pixelDataBytes : null,
                     ),
-                  );
-            }
+                  ),
+              ]);
+            });
           }
         }
       }

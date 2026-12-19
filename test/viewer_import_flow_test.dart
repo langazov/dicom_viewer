@@ -8,6 +8,8 @@ import 'package:dicom_viewer/viewer/widgets/viewer_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support_series.dart';
+
 void main() {
   testWidgets('imports files through the toolbar menu', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1280, 900));
@@ -23,8 +25,7 @@ void main() {
     await tester.tap(find.byTooltip('Import DICOM data'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Import files'));
-    await tester.pump();
-    await tester.pumpAndSettle();
+    await settleWithImages(tester);
 
     expect(find.text('Test^Patient'), findsOneWidget);
     expect(find.text('Brain MRI'), findsOneWidget);

@@ -19,39 +19,34 @@ void main() {
   group('DecodedSliceCache', () {
     test('evicts least recently used entries', () {
       final cache = DecodedSliceCache(maxEntries: 2);
-      cache.put(const DecodedSliceKey('a', 0, 1), _zeroSlice());
-      cache.put(const DecodedSliceKey('b', 0, 1), _zeroSlice());
+      cache.put('a', _zeroSlice());
+      cache.put('b', _zeroSlice());
       // Touch 'a' so 'b' is the LRU.
-      cache.get(const DecodedSliceKey('a', 0, 1));
-      cache.put(const DecodedSliceKey('c', 0, 1), _zeroSlice());
+      cache.get('a');
+      cache.put('c', _zeroSlice());
 
-      expect(cache.get(const DecodedSliceKey('a', 0, 1)), isNotNull);
-      expect(cache.get(const DecodedSliceKey('b', 0, 1)), isNull);
-      expect(cache.get(const DecodedSliceKey('c', 0, 1)), isNotNull);
+      expect(cache.get('a'), isNotNull);
+      expect(cache.get('b'), isNull);
+      expect(cache.get('c'), isNotNull);
       expect(cache.size, 2);
     });
 
-    test('invalidate removes all entries for a sop instance', () {
+    test('invalidate removes only the given sop instance', () {
       final cache = DecodedSliceCache();
-      cache.put(const DecodedSliceKey('a', 0, 1), _zeroSlice());
-      cache.put(const DecodedSliceKey('a', 1, 2), _zeroSlice());
+      cache.put('a', _zeroSlice());
+      cache.put('b', _zeroSlice());
 
       cache.invalidate('a');
-      expect(cache.get(const DecodedSliceKey('a', 0, 1)), isNull);
-      expect(cache.size, 0);
+      expect(cache.get('a'), isNull);
+      expect(cache.size, 1);
     });
   });
 
-  test('PixelDecodeService reuses cache for the same key', () {
+  test('PixelDecodeService reuses cache for the same instance', () {
     final service = PixelDecodeService();
     final instance = _buildInstance();
-    final request = PixelDecodeRequest(
-      instance: instance,
-      windowCenter: 0,
-      windowWidth: 1,
-    );
-    final first = service.decode(request);
-    final second = service.decode(request);
+    final first = service.decode(instance);
+    final second = service.decode(instance);
     expect(identical(first, second), isTrue);
   });
 }

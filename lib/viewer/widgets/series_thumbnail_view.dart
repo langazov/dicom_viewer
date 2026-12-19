@@ -5,8 +5,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:dicom_viewer/viewer/rendering/series_thumbnail.dart';
 
-SeriesThumbnail? _buildThumbnailIsolate(DicomSeries series) {
-  return const SeriesThumbnailBuilder().build(series);
+SeriesThumbnail? _buildThumbnailIsolate((String, DicomInstance) request) {
+  final (seriesInstanceUid, instance) = request;
+  return const SeriesThumbnailBuilder().buildFromInstance(
+    seriesInstanceUid,
+    instance,
+  );
 }
 
 class SeriesThumbnailView extends StatefulWidget {
@@ -46,7 +50,15 @@ class _SeriesThumbnailViewState extends State<SeriesThumbnailView> {
   Future<void> _decode() async {
     final generation = _generation + 1;
     _generation = generation;
-    final thumb = await compute(_buildThumbnailIsolate, widget.series);
+    // Isolate messages are copied, so send one slice instead of the series.
+    final instance = SeriesThumbnailBuilder.representativeInstance(
+      widget.series,
+    );
+    if (instance == null) return;
+    final thumb = await compute(_buildThumbnailIsolate, (
+      widget.series.instanceUid,
+      instance,
+    ));
     if (!mounted || generation != _generation) return;
     if (thumb == null) return;
 

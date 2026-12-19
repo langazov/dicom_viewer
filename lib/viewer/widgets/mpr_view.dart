@@ -1,9 +1,9 @@
 import 'package:dicom_viewer/dicom/pixel/decoded_slice.dart';
 import 'package:dicom_viewer/viewer/rendering/mpr_sampler.dart';
 import 'package:dicom_viewer/viewer/rendering/image_filter_settings.dart';
-import 'package:dicom_viewer/viewer/rendering/slice_display_mapper.dart';
+import 'package:dicom_viewer/viewer/rendering/slice_buffer_controller.dart';
+import 'package:dicom_viewer/viewer/rendering/slice_render_settings.dart';
 import 'package:dicom_viewer/viewer/rendering/voxel_volume.dart';
-import 'package:dicom_viewer/viewer/rendering/window_level.dart';
 import 'package:dicom_viewer/viewer/widgets/slice_image_view.dart';
 import 'package:flutter/material.dart';
 
@@ -55,6 +55,8 @@ class MprView extends StatefulWidget {
   final int anisotropicIterations;
   final double anisotropicKappa;
   final double edgeUpscaleStrength;
+
+  /// Called with the number of slices to move: positive is forward.
   final ValueChanged<int>? onSliceScrolled;
   final double zoom;
   final double panX;
@@ -73,62 +75,75 @@ class MprView extends StatefulWidget {
 
 class _MprViewState extends State<MprView> {
   static const _sampler = MprSampler();
-  static const _mapper = SliceDisplayMapper();
 
   late int _normalIndex;
-  late WindowLevel _windowLevel;
+  late MprSlice _slice;
+  late DecodedSlice _decoded;
+  late final _controller = SliceBufferController(
+    onBufferReady: () => setState(() {}),
+  );
 
   @override
   void initState() {
     super.initState();
-    _normalIndex = widget.normalIndex.clamp(
-      0,
-      _maxNormal(widget.volume, widget.plane) - 1,
-    );
-    _windowLevel = WindowLevel(
-      center: widget.windowCenter,
-      width: widget.windowWidth,
-    );
+    _sampleSlice();
   }
 
   @override
   void didUpdateWidget(covariant MprView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.plane != widget.plane ||
+    if (!identical(oldWidget.volume, widget.volume) ||
+        oldWidget.plane != widget.plane ||
         oldWidget.normalIndex != widget.normalIndex) {
-      _normalIndex = widget.normalIndex.clamp(
-        0,
-        _maxNormal(widget.volume, widget.plane) - 1,
-      );
-    }
-    if (oldWidget.windowCenter != widget.windowCenter ||
-        oldWidget.windowWidth != widget.windowWidth) {
-      _windowLevel = WindowLevel(
-        center: widget.windowCenter,
-        width: widget.windowWidth,
-      );
+      _sampleSlice();
     }
   }
 
   @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _sampleSlice() {
+    final volume = widget.volume;
+    _normalIndex = widget.normalIndex.clamp(
+      0,
+      _maxNormal(volume, widget.plane) - 1,
+    );
+    _slice = _sampler.sample(volume, widget.plane, _normalIndex);
+    _decoded = DecodedSlice(
+      width: _slice.width,
+      height: _slice.height,
+      values: _slice.values,
+      minValue: volume.minValue,
+      maxValue: volume.maxValue,
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final slice = _sampler.sample(widget.volume, widget.plane, _normalIndex);
-    final buffer = _mapper.mapToRgba(
-      slice: _toDecodedSlice(slice),
-      windowLevel: _windowLevel,
-      invert: widget.invert,
-      contrast: widget.contrast,
-      brightness: widget.brightness,
-      filterMode: widget.filterMode,
-      bilateralRadius: widget.bilateralRadius,
-      bilateralSigma: widget.bilateralSigma,
-      sharpenAmount: widget.sharpenAmount,
-      anisotropicIterations: widget.anisotropicIterations,
-      anisotropicKappa: widget.anisotropicKappa,
-      edgeUpscaleStrength: widget.edgeUpscaleStrength,
+    final slice = _slice;
+    final buffer = _controller.bufferFor(
+      _decoded,
+      SliceRenderSettings(
+        windowCenter: widget.windowCenter,
+        windowWidth: widget.windowWidth,
+        invert: widget.invert,
+        contrast: widget.contrast,
+        brightness: widget.brightness,
+        filterMode: widget.filterMode,
+        bilateralRadius: widget.bilateralRadius,
+        bilateralSigma: widget.bilateralSigma,
+        sharpenAmount: widget.sharpenAmount,
+        anisotropicIterations: widget.anisotropicIterations,
+        anisotropicKappa: widget.anisotropicKappa,
+        edgeUpscaleStrength: widget.edgeUpscaleStrength,
+      ),
     );
     return SliceImageView(
       buffer: buffer,
+      sliceId: _decoded,
       pixelAspectRatio: slice.spacingY == 0
           ? 1
           : slice.spacingX / slice.spacingY,
@@ -146,14 +161,7 @@ class _MprViewState extends State<MprView> {
       onPanChanged: widget.onPanChanged,
       onResetRequested: widget.onResetRequested,
       onFitRequested: widget.onFitRequested,
-      onSliceScrolled: widget.onSliceScrolled != null
-          ? (delta) {
-              final maxNormal = _maxNormal(widget.volume, widget.plane) - 1;
-              widget.onSliceScrolled!(
-                (_normalIndex + delta).clamp(0, maxNormal),
-              );
-            }
-          : null,
+      onSliceScrolled: widget.onSliceScrolled,
       sliceLabel: '${_planeLabel(widget.plane)} ${_normalIndex + 1}',
       scaleBarMm:
           slice.spacingX *
@@ -190,24 +198,5 @@ class _MprViewState extends State<MprView> {
       MprPlane.coronal => ViewOrientationCorners.coronal,
       MprPlane.axial => ViewOrientationCorners.axial,
     };
-  }
-
-  DecodedSlice _toDecodedSlice(MprSlice slice) {
-    var min = double.infinity;
-    var max = double.negativeInfinity;
-    for (var i = 0; i < slice.values.length; i += 1) {
-      final v = slice.values[i];
-      if (v < min) min = v;
-      if (v > max) max = v;
-    }
-    if (!min.isFinite) min = 0;
-    if (!max.isFinite) max = 0;
-    return DecodedSlice(
-      width: slice.width,
-      height: slice.height,
-      values: slice.values,
-      minValue: min,
-      maxValue: max,
-    );
   }
 }

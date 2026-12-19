@@ -2,9 +2,25 @@ import 'dart:typed_data';
 
 import 'package:dicom_viewer/dicom/domain/dicom_models.dart';
 import 'package:dicom_viewer/viewer/rendering/volume_point_cloud.dart';
+import 'package:dicom_viewer/viewer/rendering/voxel_volume.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support_series.dart';
+
 void main() {
+  test('gives the same points from a built volume as from the slices', () {
+    final series = testSeries(slices: 5, size: 40);
+    const builder = VolumePointCloudBuilder();
+    final direct = builder.build(series);
+    final reused = builder.build(
+      series,
+      volume: const VoxelVolumeBuilder().build(series),
+    );
+    expect(direct.isEmpty, isFalse);
+    expect(reused.positions, direct.positions);
+    expect(reused.intensities, direct.intensities);
+  });
+
   test('builds sampled points from a DICOM series', () {
     final series = DicomSeries(
       instanceUid: 'series',
@@ -25,7 +41,8 @@ void main() {
     expect(volume.widthMm, 2);
     expect(volume.heightMm, 2);
     expect(volume.depthMm, 2);
-    expect(volume.points, isNotEmpty);
+    expect(volume.pointCount, 5);
+    expect(volume.positions, hasLength(volume.pointCount * 3));
   });
 
   test('collapses repeated slice positions for multivolume series', () {

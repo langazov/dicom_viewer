@@ -1,46 +1,44 @@
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:dicom_viewer/dicom/domain/dicom_models.dart';
 import 'package:dicom_viewer/dicom/pixel/decoded_slice.dart';
 import 'package:dicom_viewer/dicom/pixel/pixel_decoder.dart';
 import 'package:dicom_viewer/viewer/rendering/volume_instance_ordering.dart';
+import 'package:dicom_viewer/viewer/rendering/voxel_volume.dart';
 import 'package:dicom_viewer/viewer/rendering/window_level.dart';
 
+/// Sampled voxels in flat arrays, so that a frame allocates no objects.
+///
+/// Points are stored in a fixed random order: any prefix is an even sample of
+/// the whole volume, which is how the renderer reduces detail.
 class VolumePointCloud {
   const VolumePointCloud({
-    required this.points,
+    required this.positions,
+    required this.intensities,
     required this.widthMm,
     required this.heightMm,
     required this.depthMm,
     required this.sliceCount,
     required this.voxelSizeMm,
-    this.skippedReason,
   });
 
-  final List<VolumePoint> points;
+  /// Centered x, y, z in mm for each point.
+  final Float32List positions;
+
+  /// Windowed intensity in 0..1 for each point.
+  final Float32List intensities;
   final double widthMm;
   final double heightMm;
   final double depthMm;
   final int sliceCount;
+
   /// Side length (mm) of each sampled voxel cube, based on pixel spacing and sampling stride.
   final double voxelSizeMm;
-  final String? skippedReason;
 
-  bool get isEmpty => points.isEmpty;
-}
+  int get pointCount => intensities.length;
 
-class VolumePoint {
-  const VolumePoint({
-    required this.x,
-    required this.y,
-    required this.z,
-    required this.intensity,
-  });
-
-  final double x;
-  final double y;
-  final double z;
-  final double intensity;
+  bool get isEmpty => intensities.isEmpty;
 }
 
 class VolumePointCloudBuilder {
@@ -52,10 +50,12 @@ class VolumePointCloudBuilder {
   final int targetSamplesPerAxis;
   final double opacityThreshold;
 
-  VolumePointCloud build(DicomSeries series) {
+  /// Pass the [volume] already built from [series] to avoid decoding it again.
+  VolumePointCloud build(DicomSeries series, {VoxelVolume? volume}) {
     if (series.instances.isEmpty) {
-      return const VolumePointCloud(
-        points: [],
+      return VolumePointCloud(
+        positions: Float32List(0),
+        intensities: Float32List(0),
         widthMm: 0,
         heightMm: 0,
         depthMm: 0,
@@ -80,35 +80,19 @@ class VolumePointCloudBuilder {
       max(firstMetadata.columns, firstMetadata.rows) ~/ targetSamplesPerAxis,
     );
     final voxelSizeMm = (repStride * max(columnSpacing, rowSpacing)).toDouble();
-    final points = <VolumePoint>[];
+    final positions = <double>[];
+    final intensities = <double>[];
     final decoder = const PixelDecoder();
 
     for (var sliceIndex = 0; sliceIndex < instances.length; sliceIndex += 1) {
       final instance = instances[sliceIndex];
-      final pixelBytes = instance.pixelDataBytes;
-      if (pixelBytes == null) {
+      if (instance.pixelDataBytes == null) {
         continue;
       }
 
-      final pixelData = instance.metadata.pixelData;
-      final DecodedSlice decoded;
-      if (pixelData.isColor) {
-        decoded = decoder.decodeNativeColor(
-          metadata: instance.metadata,
-          pixelBytes: pixelBytes,
-        );
-      } else if (pixelData.isPaletteColor) {
-        decoded = decoder.decodePaletteColor(
-          metadata: instance.metadata,
-          pixelBytes: pixelBytes,
-          lut: instance.paletteLut,
-        );
-      } else {
-        decoded = decoder.decodeNativeGrayscale16(
-          metadata: instance.metadata,
-          pixelBytes: pixelBytes,
-        );
-      }
+      final decoded = volume == null
+          ? _decode(decoder, instance)
+          : _sliceFromVolume(volume, sliceIndex, instance.metadata.pixelData);
       final windowLevel = _windowLevel(
         instance,
         decoded.minValue,
@@ -138,26 +122,102 @@ class VolumePointCloudBuilder {
             continue;
           }
 
-          points.add(
-            VolumePoint(
-              x: _centered(x * columnSpacing, widthMm),
-              y: _centered(y * rowSpacing, heightMm),
-              z: z,
-              intensity: normalized,
-            ),
-          );
+          positions
+            ..add(_centered(x * columnSpacing, widthMm))
+            ..add(_centered(y * rowSpacing, heightMm))
+            ..add(z);
+          intensities.add(normalized);
         }
       }
     }
 
+    final (shuffledPositions, shuffledIntensities) = _shuffle(
+      positions,
+      intensities,
+    );
     return VolumePointCloud(
-      points: points,
+      positions: shuffledPositions,
+      intensities: shuffledIntensities,
       widthMm: widthMm,
       heightMm: heightMm,
       depthMm: depthMm,
       sliceCount: instances.length,
       voxelSizeMm: voxelSizeMm,
     );
+  }
+
+  DecodedSlice _decode(PixelDecoder decoder, DicomInstance instance) {
+    final metadata = instance.metadata;
+    final pixelBytes = instance.pixelDataBytes!;
+    if (metadata.pixelData.isColor) {
+      return decoder.decodeNativeColor(
+        metadata: metadata,
+        pixelBytes: pixelBytes,
+      );
+    }
+    if (metadata.pixelData.isPaletteColor) {
+      return decoder.decodePaletteColor(
+        metadata: metadata,
+        pixelBytes: pixelBytes,
+        lut: instance.paletteLut,
+      );
+    }
+    return decoder.decodeNativeGrayscale16(
+      metadata: metadata,
+      pixelBytes: pixelBytes,
+    );
+  }
+
+  DecodedSlice _sliceFromVolume(
+    VoxelVolume volume,
+    int z,
+    PixelDataDescriptor pixelData,
+  ) {
+    final length = volume.width * volume.height;
+    final values = Float32List(length);
+    volume.copyRun(values, start: z * length, count: length);
+    // Color decodes to a fixed range; match it so both paths look the same.
+    var minValue = 0.0;
+    var maxValue = 255.0;
+    if (!pixelData.isColor && !pixelData.isPaletteColor) {
+      minValue = double.infinity;
+      maxValue = double.negativeInfinity;
+      for (var i = 0; i < length; i += 1) {
+        final value = values[i];
+        if (value < minValue) minValue = value;
+        if (value > maxValue) maxValue = value;
+      }
+    }
+    return DecodedSlice(
+      width: volume.width,
+      height: volume.height,
+      values: values,
+      minValue: minValue,
+      maxValue: maxValue,
+    );
+  }
+
+  (Float32List, Float32List) _shuffle(
+    List<double> positions,
+    List<double> intensities,
+  ) {
+    final count = intensities.length;
+    final order = Uint32List(count);
+    for (var i = 0; i < count; i += 1) {
+      order[i] = i;
+    }
+    // Fixed seed: the same series always renders the same way.
+    order.shuffle(Random(0));
+    final outPositions = Float32List(count * 3);
+    final outIntensities = Float32List(count);
+    for (var i = 0; i < count; i += 1) {
+      final from = order[i];
+      outPositions[i * 3] = positions[from * 3];
+      outPositions[i * 3 + 1] = positions[from * 3 + 1];
+      outPositions[i * 3 + 2] = positions[from * 3 + 2];
+      outIntensities[i] = intensities[from];
+    }
+    return (outPositions, outIntensities);
   }
 
   WindowLevel _windowLevel(

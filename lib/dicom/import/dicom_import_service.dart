@@ -1,5 +1,6 @@
 import 'package:dicom_viewer/dicom/domain/dicom_models.dart';
 import 'package:dicom_viewer/dicom/import/dicom_import_source.dart';
+import 'package:dicom_viewer/dicom/import/import_file_reader.dart';
 import 'package:dicom_viewer/dicom/parsing/dicom_parser.dart';
 import 'package:dicom_viewer/dicom/parsing/parsed_dicom_file.dart';
 
@@ -16,7 +17,17 @@ class DicomImportService {
       if (_shouldIgnoreSource(source)) {
         continue;
       }
-      final result = parser.parseBytes(source.bytes, filePath: source.filePath);
+      final bytes = source.bytes ?? readImportFileBytesSync(source.filePath);
+      if (bytes == null) {
+        skippedFiles.add(
+          DicomImportFailure(
+            filePath: source.filePath,
+            reason: 'File could not be read.',
+          ),
+        );
+        continue;
+      }
+      final result = parser.parseBytes(bytes, filePath: source.filePath);
       final file = result.file;
       if (file == null) {
         final error = result.error ?? 'Unknown DICOM import error.';

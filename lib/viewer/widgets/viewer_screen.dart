@@ -2,15 +2,19 @@ import 'package:dicom_viewer/dicom/domain/dicom_models.dart';
 import 'package:dicom_viewer/dicom/import/dicom_import_adapter.dart';
 import 'package:dicom_viewer/dicom/import/dicom_import_runner.dart';
 import 'package:dicom_viewer/dicom/import/file_picker_dicom_import_adapter.dart';
+import 'package:dicom_viewer/dicom/pixel/pixel_decode_service_locator.dart';
 import 'package:dicom_viewer/viewer/rendering/image_filter_settings.dart';
+import 'package:dicom_viewer/viewer/rendering/series_volume_service.dart';
 import 'package:dicom_viewer/viewer/rendering/window_level.dart';
 import 'package:dicom_viewer/viewer/state/viewer_state.dart';
+import 'package:dicom_viewer/viewer/state/viewer_state_selector.dart';
 import 'package:dicom_viewer/viewer/widgets/metadata_panel.dart';
 import 'package:dicom_viewer/viewer/widgets/series_browser.dart';
 import 'package:dicom_viewer/viewer/widgets/status_bar.dart';
 import 'package:dicom_viewer/viewer/widgets/tool_panel.dart';
 import 'package:dicom_viewer/viewer/widgets/viewer_toolbar.dart';
 import 'package:dicom_viewer/viewer/widgets/viewport_grid.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 class ViewerScreen extends StatefulWidget {
@@ -28,115 +32,102 @@ class ViewerScreen extends StatefulWidget {
 }
 
 class _ViewerScreenState extends State<ViewerScreen> {
-  ViewerState _state = const ViewerState();
+  // Panels listen to this through selectors, so changing it does not rebuild
+  // the screen itself.
+  final _notifier = ValueNotifier<ViewerState>(const ViewerState());
+  ViewerState get _state => _notifier.value;
+  set _state(ViewerState value) => _notifier.value = value;
+
+  static const _phoneMaxWidth = 720.0;
+
   bool _importCancelled = false;
 
+  @override
+  void dispose() {
+    _notifier.dispose();
+    super.dispose();
+  }
+
   void _setLayout(ViewportLayout layout) {
-    setState(() {
-      _state = _state.copyWith(layout: layout);
-    });
+    _state = _state.copyWith(layout: layout);
   }
 
   void _setActiveViewport(ActiveViewport viewport) {
-    setState(() {
-      _state = _state.copyWith(activeViewport: viewport);
-    });
+    _state = _state.copyWith(activeViewport: viewport);
   }
 
   void _setTool(ViewerTool tool) {
-    setState(() {
-      _state = _state.copyWith(activeTool: tool);
-    });
+    _state = _state.copyWith(activeTool: tool);
   }
 
   void _selectSeries(String seriesInstanceUid) {
-    final selectedSeries = _state.patients
-        .expand((p) => p.studies)
-        .expand((s) => s.series)
-        .firstWhere(
-          (s) => s.instanceUid == seriesInstanceUid,
-          orElse: () => const DicomSeries(
-            instanceUid: '',
-            description: '',
-            modality: '',
-            instances: [],
-          ),
-        );
-    final first = selectedSeries.instances.isEmpty
-        ? null
-        : selectedSeries.instances.first;
-    final sagittalCenter = first == null
-        ? 0
-        : (first.metadata.columns - 1) ~/ 2;
-    final coronalCenter = first == null ? 0 : (first.metadata.rows - 1) ~/ 2;
-    setState(() {
-      final recents = <String>[
-        seriesInstanceUid,
-        ..._state.recentSeriesIds.where((id) => id != seriesInstanceUid),
-      ];
-      _state = _state.copyWith(
-        selectedStudyId: _findStudyForSeries(seriesInstanceUid),
-        selectedSeriesId: seriesInstanceUid,
-        sliceIndex: 0,
-        sagittalIndex: sagittalCenter,
-        coronalIndex: coronalCenter,
-        axialTransform: const ViewportTransformState(),
-        sagittalTransform: const ViewportTransformState(),
-        coronalTransform: const ViewportTransformState(),
-        volumeTransform: const ViewportTransformState(),
-        recentSeriesIds: recents.take(10).toList(growable: false),
-        importMessage: 'Loaded selected series.',
-      );
-    });
+    final recents = <String>[
+      seriesInstanceUid,
+      ..._state.recentSeriesIds.where((id) => id != seriesInstanceUid),
+    ];
+    _state = _withSeries(_state, seriesInstanceUid).copyWith(
+      recentSeriesIds: recents.take(10).toList(growable: false),
+      importMessage: 'Loaded selected series.',
+    );
+  }
+
+  /// Shows a series from its first slice, with every viewport reset.
+  static ViewerState _withSeries(ViewerState state, String seriesInstanceUid) {
+    for (final patient in state.patients) {
+      for (final study in patient.studies) {
+        for (final series in study.series) {
+          if (series.instanceUid != seriesInstanceUid) continue;
+          final first = series.instances.firstOrNull?.metadata;
+          return state.copyWith(
+            selectedStudyId: study.instanceUid,
+            selectedSeriesId: seriesInstanceUid,
+            sliceIndex: 0,
+            sagittalIndex: first == null ? 0 : (first.columns - 1) ~/ 2,
+            coronalIndex: first == null ? 0 : (first.rows - 1) ~/ 2,
+            axialTransform: const ViewportTransformState(),
+            sagittalTransform: const ViewportTransformState(),
+            coronalTransform: const ViewportTransformState(),
+            volumeTransform: const ViewportTransformState(),
+          );
+        }
+      }
+    }
+    return state;
   }
 
   void _setSearchQuery(String query) {
-    setState(() {
-      _state = _state.copyWith(searchQuery: query);
-    });
+    _state = _state.copyWith(searchQuery: query);
   }
 
   void _togglePatientName() {
-    setState(() {
-      _state = _state.copyWith(hidePatientName: !_state.hidePatientName);
-    });
+    _state = _state.copyWith(hidePatientName: !_state.hidePatientName);
   }
 
   void _setZoom(double zoom) {
-    setState(() {
-      _state = _copyWithActiveTransform(
-        _state.activeTransform.copyWith(
-          zoom: zoom.clamp(0.1, 8.0).toDouble(),
-          fitMode: false,
-        ),
-      );
-    });
+    _state = _copyWithActiveTransform(
+      _state.activeTransform.copyWith(
+        zoom: zoom.clamp(0.1, 8.0).toDouble(),
+        fitMode: false,
+      ),
+    );
   }
 
   void _setPan(Offset pan) {
-    setState(() {
-      _state = _copyWithActiveTransform(
-        _state.activeTransform.copyWith(panX: pan.dx, panY: pan.dy),
-      );
-    });
+    _state = _copyWithActiveTransform(
+      _state.activeTransform.copyWith(panX: pan.dx, panY: pan.dy),
+    );
   }
 
   void _toggleInvert() {
-    setState(() {
-      _state = _state.copyWith(invert: !_state.invert);
-    });
+    _state = _state.copyWith(invert: !_state.invert);
   }
 
   void _resetViewport() {
-    setState(() {
-      _state = _copyWithActiveTransform(const ViewportTransformState());
-    });
+    _state = _copyWithActiveTransform(const ViewportTransformState());
   }
 
   void _fitViewport() {
-    setState(() {
-      _state = _copyWithActiveTransform(const ViewportTransformState());
-    });
+    _state = _copyWithActiveTransform(const ViewportTransformState());
   }
 
   ViewerState _copyWithActiveTransform(ViewportTransformState transform) {
@@ -149,114 +140,71 @@ class _ViewerScreenState extends State<ViewerScreen> {
   }
 
   void _setWindowLevel(WindowLevel windowLevel) {
-    setState(() {
-      _state = _state.copyWith(
-        windowCenter: windowLevel.center,
-        windowWidth: windowLevel.width,
-      );
-    });
+    _state = _state.copyWith(
+      windowCenter: windowLevel.center,
+      windowWidth: windowLevel.width,
+    );
   }
 
   void _setImageContrast(double contrast) {
-    setState(() {
-      _state = _state.copyWith(
-        imageContrast: contrast.clamp(0.5, 2.5).toDouble(),
-      );
-    });
+    _state = _state.copyWith(
+      imageContrast: contrast.clamp(0.5, 2.5).toDouble(),
+    );
   }
 
   void _setImageBrightness(double brightness) {
-    setState(() {
-      _state = _state.copyWith(
-        imageBrightness: brightness.clamp(-0.5, 0.5).toDouble(),
-      );
-    });
+    _state = _state.copyWith(
+      imageBrightness: brightness.clamp(-0.5, 0.5).toDouble(),
+    );
   }
 
   void _setSmoothing(bool smoothing) {
-    setState(() {
-      _state = _state.copyWith(smoothing: smoothing);
-    });
+    _state = _state.copyWith(smoothing: smoothing);
   }
 
   void _setImageFilterMode(ImageFilterMode mode) {
-    setState(() {
-      _state = _state.copyWith(imageFilterMode: mode);
-    });
+    _state = _state.copyWith(imageFilterMode: mode);
   }
 
   void _setBilateralRadius(int radius) {
-    setState(() {
-      _state = _state.copyWith(bilateralRadius: radius.clamp(1, 4));
-    });
+    _state = _state.copyWith(bilateralRadius: radius.clamp(1, 4));
   }
 
   void _setBilateralSigma(double sigma) {
-    setState(() {
-      _state = _state.copyWith(
-        bilateralSigma: sigma.clamp(0.02, 0.35).toDouble(),
-      );
-    });
+    _state = _state.copyWith(
+      bilateralSigma: sigma.clamp(0.02, 0.35).toDouble(),
+    );
   }
 
   void _setSharpenAmount(double amount) {
-    setState(() {
-      _state = _state.copyWith(sharpenAmount: amount.clamp(0, 1.5).toDouble());
-    });
+    _state = _state.copyWith(sharpenAmount: amount.clamp(0, 1.5).toDouble());
   }
 
   void _setAnisotropicIterations(int iterations) {
-    setState(() {
-      _state = _state.copyWith(
-        anisotropicIterations: iterations.clamp(1, 15),
-      );
-    });
+    _state = _state.copyWith(anisotropicIterations: iterations.clamp(1, 15));
   }
 
   void _setAnisotropicKappa(double kappa) {
-    setState(() {
-      _state = _state.copyWith(
-        anisotropicKappa: kappa.clamp(5.0, 100.0),
-      );
-    });
+    _state = _state.copyWith(anisotropicKappa: kappa.clamp(5.0, 100.0));
   }
 
   void _setEdgeUpscaleStrength(double strength) {
-    setState(() {
-      _state = _state.copyWith(
-        edgeUpscaleStrength: strength.clamp(0.0, 2.0),
-      );
-    });
+    _state = _state.copyWith(edgeUpscaleStrength: strength.clamp(0.0, 2.0));
   }
 
   void _resetImageFilters() {
-    setState(() {
-      _state = _state.copyWith(
-        imageContrast: 1,
-        imageBrightness: 0,
-        smoothing: false,
-        imageFilterMode: ImageFilterMode.none,
-        bilateralRadius: 2,
-        bilateralSigma: 0.12,
-        sharpenAmount: 0.35,
-        anisotropicIterations: 5,
-        anisotropicKappa: 25.0,
-        edgeUpscaleStrength: 1.0,
-      );
-    });
-  }
-
-  String? _findStudyForSeries(String seriesInstanceUid) {
-    for (final patient in _state.patients) {
-      for (final study in patient.studies) {
-        for (final series in study.series) {
-          if (series.instanceUid == seriesInstanceUid) {
-            return study.instanceUid;
-          }
-        }
-      }
-    }
-    return null;
+    _state = _state.copyWith(
+      imageContrast: 1,
+      imageBrightness: 0,
+      smoothing: false,
+      imageFilterMode: ImageFilterMode.none,
+      bilateralRadius: 2,
+      bilateralSigma: 0.12,
+      sharpenAmount: 0.35,
+      anisotropicIterations: 5,
+      anisotropicKappa: 25.0,
+      edgeUpscaleStrength: 1.0,
+    );
   }
 
   void _setSliceIndex(int sliceIndex) {
@@ -265,32 +213,26 @@ class _ViewerScreenState extends State<ViewerScreen> {
       return;
     }
     final first = series.instances.first;
-    setState(() {
-      switch (_state.activeViewport) {
-        case ActiveViewport.axial:
-        case ActiveViewport.volume3d:
-          final maxIndex = series.instances.length - 1;
-          _state = _state.copyWith(sliceIndex: sliceIndex.clamp(0, maxIndex));
-        case ActiveViewport.sagittal:
-          final maxIndex = first.metadata.columns - 1;
-          _state = _state.copyWith(
-            sagittalIndex: sliceIndex.clamp(0, maxIndex),
-          );
-        case ActiveViewport.coronal:
-          final maxIndex = first.metadata.rows - 1;
-          _state = _state.copyWith(coronalIndex: sliceIndex.clamp(0, maxIndex));
-      }
-    });
+    switch (_state.activeViewport) {
+      case ActiveViewport.axial:
+      case ActiveViewport.volume3d:
+        final maxIndex = series.instances.length - 1;
+        _state = _state.copyWith(sliceIndex: sliceIndex.clamp(0, maxIndex));
+      case ActiveViewport.sagittal:
+        final maxIndex = first.metadata.columns - 1;
+        _state = _state.copyWith(sagittalIndex: sliceIndex.clamp(0, maxIndex));
+      case ActiveViewport.coronal:
+        final maxIndex = first.metadata.rows - 1;
+        _state = _state.copyWith(coronalIndex: sliceIndex.clamp(0, maxIndex));
+    }
   }
 
   void _cancelImport() {
     _importCancelled = true;
-    setState(() {
-      _state = _state.copyWith(
-        importStatus: ImportStatus.idle,
-        importMessage: 'Import cancelled.',
-      );
-    });
+    _state = _state.copyWith(
+      importStatus: ImportStatus.idle,
+      importMessage: 'Import cancelled.',
+    );
   }
 
   Future<void> _importFiles() {
@@ -309,13 +251,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
     }
     _importCancelled = false;
 
-    setState(() {
-      _state = _state.copyWith(
-        importStatus: ImportStatus.selecting,
-        importMessage: 'Selecting DICOM files...',
-        accessIssues: const [],
-      );
-    });
+    _state = _state.copyWith(
+      importStatus: ImportStatus.selecting,
+      importMessage: 'Selecting DICOM files...',
+      accessIssues: const [],
+    );
 
     final selection = await selectSources();
     if (!mounted) {
@@ -323,37 +263,31 @@ class _ViewerScreenState extends State<ViewerScreen> {
     }
 
     if (selection == null) {
-      setState(() {
-        _state = _state.copyWith(
-          importStatus: ImportStatus.idle,
-          importMessage: 'Import cancelled.',
-        );
-      });
+      _state = _state.copyWith(
+        importStatus: ImportStatus.idle,
+        importMessage: 'Import cancelled.',
+      );
       return;
     }
 
     if (selection.sources.isEmpty) {
-      setState(() {
-        _state = _state.copyWith(
-          importStatus: selection.accessIssues.isEmpty
-              ? ImportStatus.completed
-              : ImportStatus.failed,
-          importMessage: selection.accessIssues.isEmpty
-              ? 'No files selected.'
-              : selection.accessIssues.first,
-          accessIssues: selection.accessIssues,
-        );
-      });
+      _state = _state.copyWith(
+        importStatus: selection.accessIssues.isEmpty
+            ? ImportStatus.completed
+            : ImportStatus.failed,
+        importMessage: selection.accessIssues.isEmpty
+            ? 'No files selected.'
+            : selection.accessIssues.first,
+        accessIssues: selection.accessIssues,
+      );
       return;
     }
 
-    setState(() {
-      _state = _state.copyWith(
-        importStatus: ImportStatus.importing,
-        importMessage: 'Importing ${selection.sources.length} file(s)...',
-        accessIssues: selection.accessIssues,
-      );
-    });
+    _state = _state.copyWith(
+      importStatus: ImportStatus.importing,
+      importMessage: 'Importing ${selection.sources.length} file(s)...',
+      accessIssues: selection.accessIssues,
+    );
 
     try {
       final result = await widget.importRunner.importSources(selection.sources);
@@ -361,47 +295,88 @@ class _ViewerScreenState extends State<ViewerScreen> {
         return;
       }
 
+      // Cached pixels belong to the previous import.
+      pixelDecodeService.clear();
+      seriesVolumeService.clear();
+
       final importedCount = result.importedInstances.length;
       final skippedCount = result.skippedFiles.length;
-      setState(() {
-        _state = _state.copyWith(
-          patients: result.patients,
-          skippedFiles: result.skippedFiles,
-          importStatus: ImportStatus.completed,
-          importMessage:
-              'Imported $importedCount instance(s), skipped $skippedCount file(s).',
-        );
-      });
+      final imported = _state.copyWith(
+        patients: result.patients,
+        skippedFiles: result.skippedFiles,
+        importStatus: ImportStatus.completed,
+        importMessage:
+            'Imported $importedCount instance(s), skipped $skippedCount file(s).',
+      );
+      final firstSeries = result.patients
+          .expand((patient) => patient.studies)
+          .expand((study) => study.series)
+          .where((series) => series.instances.isNotEmpty)
+          .firstOrNull;
+      _state = firstSeries == null
+          ? imported
+          : _withSeries(imported, firstSeries.instanceUid);
     } on Object catch (error) {
       if (!mounted || _importCancelled) {
         return;
       }
 
-      setState(() {
-        _state = _state.copyWith(
-          importStatus: ImportStatus.failed,
-          importMessage: 'Import failed: $error',
-        );
-      });
+      _state = _state.copyWith(
+        importStatus: ImportStatus.failed,
+        importMessage: 'Import failed: $error',
+      );
     }
+  }
+
+  Widget _buildSeriesDrawer() {
+    return Drawer(
+      child: SafeArea(
+        child: Builder(
+          builder: (context) => ViewerStateSelector(
+            state: _notifier,
+            select: _seriesBrowserInputs,
+            builder: (context, state) => SeriesBrowser(
+              state: state,
+              onSeriesSelected: (seriesInstanceUid) {
+                _selectSeries(seriesInstanceUid);
+                Scaffold.of(context).closeDrawer();
+              },
+              onSearchChanged: _setSearchQuery,
+              onTogglePatientName: _togglePatientName,
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final isPhone = MediaQuery.sizeOf(context).width < _phoneMaxWidth;
     return Scaffold(
-      appBar: ViewerToolbar(
-        state: _state,
-        onImportFiles: _importFiles,
-        onImportDirectory: _importDirectory,
-        onLayoutChanged: _setLayout,
-        onToolChanged: _setTool,
-        onCancelImport: _cancelImport,
+      // Phones have no room for the series panel, so it opens from the toolbar.
+      drawer: isPhone ? _buildSeriesDrawer() : null,
+      appBar: PreferredSize(
+        preferredSize: const Size.fromHeight(ViewerToolbar.height),
+        child: ViewerStateSelector(
+          state: _notifier,
+          select: (s) => (s.isImporting, s.layout, s.activeTool),
+          builder: (context, state) => ViewerToolbar(
+            state: state,
+            onImportFiles: _importFiles,
+            onImportDirectory: _importDirectory,
+            onLayoutChanged: _setLayout,
+            onToolChanged: _setTool,
+            onCancelImport: _cancelImport,
+            compact: isPhone,
+          ),
+        ),
       ),
       body: LayoutBuilder(
         builder: (context, constraints) {
-          if (constraints.maxWidth < 720) {
+          if (constraints.maxWidth < _phoneMaxWidth) {
             return _PhoneWorkspace(
-              state: _state,
+              state: _notifier,
               onToolChanged: _setTool,
               onSliceChanged: _setSliceIndex,
               onViewportSelected: _setActiveViewport,
@@ -427,7 +402,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
           if (constraints.maxWidth < 1040) {
             return _TabletWorkspace(
-              state: _state,
+              state: _notifier,
               onToolChanged: _setTool,
               onSeriesSelected: _selectSeries,
               onSearchChanged: _setSearchQuery,
@@ -455,7 +430,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
           }
 
           return _DesktopWorkspace(
-            state: _state,
+            state: _notifier,
             onToolChanged: _setTool,
             onSeriesSelected: _selectSeries,
             onSearchChanged: _setSearchQuery,
@@ -486,6 +461,47 @@ class _ViewerScreenState extends State<ViewerScreen> {
   }
 }
 
+// Every field each panel reads; see [ViewerStateSelector.select].
+
+Object _seriesBrowserInputs(ViewerState s) => (
+  s.patients,
+  s.selectedSeriesId,
+  s.recentSeriesIds,
+  s.searchQuery,
+  s.hidePatientName,
+  s.importStatus,
+  s.importMessage,
+);
+
+Object _toolPanelInputs(ViewerState s) => (
+  s.activeTool,
+  s.imageContrast,
+  s.imageBrightness,
+  s.smoothing,
+  s.imageFilterMode,
+  s.bilateralRadius,
+  s.bilateralSigma,
+  s.sharpenAmount,
+  s.anisotropicIterations,
+  s.anisotropicKappa,
+  s.edgeUpscaleStrength,
+);
+
+Object _metadataInputs(ViewerState s) =>
+    (s.patients, s.skippedFiles, s.accessIssues, s.importMessage);
+
+Object _statusBarInputs(ViewerState s) => (
+  s.patients,
+  s.selectedSeriesId,
+  s.skippedFiles,
+  s.importMessage,
+  s.activeViewport,
+  s.activeSliceIndex,
+  s.windowCenter,
+  s.windowWidth,
+  s.zoom,
+);
+
 class _DesktopWorkspace extends StatefulWidget {
   const _DesktopWorkspace({
     required this.state,
@@ -514,7 +530,7 @@ class _DesktopWorkspace extends StatefulWidget {
     required this.onResetImageFilters,
   });
 
-  final ViewerState state;
+  final ValueListenable<ViewerState> state;
   final ValueChanged<ViewerTool> onToolChanged;
   final ValueChanged<String> onSeriesSelected;
   final ValueChanged<String> onSearchChanged;
@@ -558,11 +574,15 @@ class _DesktopWorkspaceState extends State<_DesktopWorkspace> {
                 duration: const Duration(milliseconds: 200),
                 width: _leftVisible ? 280 : 0,
                 child: _leftVisible
-                    ? SeriesBrowser(
+                    ? ViewerStateSelector(
                         state: widget.state,
-                        onSeriesSelected: widget.onSeriesSelected,
-                        onSearchChanged: widget.onSearchChanged,
-                        onTogglePatientName: widget.onTogglePatientName,
+                        select: _seriesBrowserInputs,
+                        builder: (context, current) => SeriesBrowser(
+                          state: current,
+                          onSeriesSelected: widget.onSeriesSelected,
+                          onSearchChanged: widget.onSearchChanged,
+                          onTogglePatientName: widget.onTogglePatientName,
+                        ),
                       )
                     : const SizedBox.shrink(),
               ),
@@ -597,30 +617,41 @@ class _DesktopWorkspaceState extends State<_DesktopWorkspace> {
                         children: [
                           SizedBox(
                             height: 300,
-                            child: ToolPanel(
+                            child: ViewerStateSelector(
                               state: widget.state,
-                              onToolChanged: widget.onToolChanged,
-                              onContrastChanged: widget.onContrastChanged,
-                              onBrightnessChanged: widget.onBrightnessChanged,
-                              onSmoothingChanged: widget.onSmoothingChanged,
-                              onFilterModeChanged: widget.onFilterModeChanged,
-                              onBilateralRadiusChanged:
-                                  widget.onBilateralRadiusChanged,
-                              onBilateralSigmaChanged:
-                                  widget.onBilateralSigmaChanged,
-                              onSharpenAmountChanged:
-                                  widget.onSharpenAmountChanged,
-                              onAnisotropicIterationsChanged:
-                                  widget.onAnisotropicIterationsChanged,
-                              onAnisotropicKappaChanged:
-                                  widget.onAnisotropicKappaChanged,
-                              onEdgeUpscaleStrengthChanged:
-                                  widget.onEdgeUpscaleStrengthChanged,
-                              onResetImageFilters: widget.onResetImageFilters,
+                              select: _toolPanelInputs,
+                              builder: (context, current) => ToolPanel(
+                                state: current,
+                                onToolChanged: widget.onToolChanged,
+                                onContrastChanged: widget.onContrastChanged,
+                                onBrightnessChanged: widget.onBrightnessChanged,
+                                onSmoothingChanged: widget.onSmoothingChanged,
+                                onFilterModeChanged: widget.onFilterModeChanged,
+                                onBilateralRadiusChanged:
+                                    widget.onBilateralRadiusChanged,
+                                onBilateralSigmaChanged:
+                                    widget.onBilateralSigmaChanged,
+                                onSharpenAmountChanged:
+                                    widget.onSharpenAmountChanged,
+                                onAnisotropicIterationsChanged:
+                                    widget.onAnisotropicIterationsChanged,
+                                onAnisotropicKappaChanged:
+                                    widget.onAnisotropicKappaChanged,
+                                onEdgeUpscaleStrengthChanged:
+                                    widget.onEdgeUpscaleStrengthChanged,
+                                onResetImageFilters: widget.onResetImageFilters,
+                              ),
                             ),
                           ),
                           const Divider(height: 1),
-                          Expanded(child: MetadataPanel(state: widget.state)),
+                          Expanded(
+                            child: ViewerStateSelector(
+                              state: widget.state,
+                              select: _metadataInputs,
+                              builder: (context, current) =>
+                                  MetadataPanel(state: current),
+                            ),
+                          ),
                         ],
                       )
                     : const SizedBox.shrink(),
@@ -628,10 +659,14 @@ class _DesktopWorkspaceState extends State<_DesktopWorkspace> {
             ],
           ),
         ),
-        StatusBar(
+        ViewerStateSelector(
           state: widget.state,
-          onSliceChanged: widget.onSliceChanged,
-          onViewportSelected: widget.onViewportSelected,
+          select: _statusBarInputs,
+          builder: (context, current) => StatusBar(
+            state: current,
+            onSliceChanged: widget.onSliceChanged,
+            onViewportSelected: widget.onViewportSelected,
+          ),
         ),
       ],
     );
@@ -666,7 +701,7 @@ class _TabletWorkspace extends StatefulWidget {
     required this.onResetImageFilters,
   });
 
-  final ViewerState state;
+  final ValueListenable<ViewerState> state;
   final ValueChanged<ViewerTool> onToolChanged;
   final ValueChanged<String> onSeriesSelected;
   final ValueChanged<String> onSearchChanged;
@@ -731,35 +766,43 @@ class _TabletWorkspaceState extends State<_TabletWorkspace> {
                         children: [
                           SizedBox(
                             height: 200,
-                            child: ToolPanel(
+                            child: ViewerStateSelector(
                               state: widget.state,
-                              onToolChanged: widget.onToolChanged,
-                              onContrastChanged: widget.onContrastChanged,
-                              onBrightnessChanged: widget.onBrightnessChanged,
-                              onSmoothingChanged: widget.onSmoothingChanged,
-                              onFilterModeChanged: widget.onFilterModeChanged,
-                              onBilateralRadiusChanged:
-                                  widget.onBilateralRadiusChanged,
-                              onBilateralSigmaChanged:
-                                  widget.onBilateralSigmaChanged,
-                              onSharpenAmountChanged:
-                                  widget.onSharpenAmountChanged,
-                              onAnisotropicIterationsChanged:
-                                  widget.onAnisotropicIterationsChanged,
-                              onAnisotropicKappaChanged:
-                                  widget.onAnisotropicKappaChanged,
-                              onEdgeUpscaleStrengthChanged:
-                                  widget.onEdgeUpscaleStrengthChanged,
-                              onResetImageFilters: widget.onResetImageFilters,
+                              select: _toolPanelInputs,
+                              builder: (context, current) => ToolPanel(
+                                state: current,
+                                onToolChanged: widget.onToolChanged,
+                                onContrastChanged: widget.onContrastChanged,
+                                onBrightnessChanged: widget.onBrightnessChanged,
+                                onSmoothingChanged: widget.onSmoothingChanged,
+                                onFilterModeChanged: widget.onFilterModeChanged,
+                                onBilateralRadiusChanged:
+                                    widget.onBilateralRadiusChanged,
+                                onBilateralSigmaChanged:
+                                    widget.onBilateralSigmaChanged,
+                                onSharpenAmountChanged:
+                                    widget.onSharpenAmountChanged,
+                                onAnisotropicIterationsChanged:
+                                    widget.onAnisotropicIterationsChanged,
+                                onAnisotropicKappaChanged:
+                                    widget.onAnisotropicKappaChanged,
+                                onEdgeUpscaleStrengthChanged:
+                                    widget.onEdgeUpscaleStrengthChanged,
+                                onResetImageFilters: widget.onResetImageFilters,
+                              ),
                             ),
                           ),
                           const Divider(height: 1),
                           Expanded(
-                            child: SeriesBrowser(
+                            child: ViewerStateSelector(
                               state: widget.state,
-                              onSeriesSelected: widget.onSeriesSelected,
-                              onSearchChanged: widget.onSearchChanged,
-                              onTogglePatientName: widget.onTogglePatientName,
+                              select: _seriesBrowserInputs,
+                              builder: (context, current) => SeriesBrowser(
+                                state: current,
+                                onSeriesSelected: widget.onSeriesSelected,
+                                onSearchChanged: widget.onSearchChanged,
+                                onTogglePatientName: widget.onTogglePatientName,
+                              ),
                             ),
                           ),
                         ],
@@ -769,10 +812,14 @@ class _TabletWorkspaceState extends State<_TabletWorkspace> {
             ],
           ),
         ),
-        StatusBar(
+        ViewerStateSelector(
           state: widget.state,
-          onSliceChanged: widget.onSliceChanged,
-          onViewportSelected: widget.onViewportSelected,
+          select: _statusBarInputs,
+          builder: (context, current) => StatusBar(
+            state: current,
+            onSliceChanged: widget.onSliceChanged,
+            onViewportSelected: widget.onViewportSelected,
+          ),
         ),
       ],
     );
@@ -840,7 +887,7 @@ class _PhoneWorkspace extends StatelessWidget {
     required this.onResetImageFilters,
   });
 
-  final ViewerState state;
+  final ValueListenable<ViewerState> state;
   final ValueChanged<ViewerTool> onToolChanged;
   final ValueChanged<int> onSliceChanged;
   final ValueChanged<ActiveViewport> onViewportSelected;
@@ -882,26 +929,34 @@ class _PhoneWorkspace extends StatelessWidget {
         const Divider(height: 1),
         SizedBox(
           height: 132,
-          child: ToolPanel(
+          child: ViewerStateSelector(
             state: state,
-            onToolChanged: onToolChanged,
-            onContrastChanged: onContrastChanged,
-            onBrightnessChanged: onBrightnessChanged,
-            onSmoothingChanged: onSmoothingChanged,
-            onFilterModeChanged: onFilterModeChanged,
-            onBilateralRadiusChanged: onBilateralRadiusChanged,
-            onBilateralSigmaChanged: onBilateralSigmaChanged,
-            onSharpenAmountChanged: onSharpenAmountChanged,
-            onAnisotropicIterationsChanged: onAnisotropicIterationsChanged,
-            onAnisotropicKappaChanged: onAnisotropicKappaChanged,
-            onEdgeUpscaleStrengthChanged: onEdgeUpscaleStrengthChanged,
-            onResetImageFilters: onResetImageFilters,
+            select: _toolPanelInputs,
+            builder: (context, current) => ToolPanel(
+              state: current,
+              onToolChanged: onToolChanged,
+              onContrastChanged: onContrastChanged,
+              onBrightnessChanged: onBrightnessChanged,
+              onSmoothingChanged: onSmoothingChanged,
+              onFilterModeChanged: onFilterModeChanged,
+              onBilateralRadiusChanged: onBilateralRadiusChanged,
+              onBilateralSigmaChanged: onBilateralSigmaChanged,
+              onSharpenAmountChanged: onSharpenAmountChanged,
+              onAnisotropicIterationsChanged: onAnisotropicIterationsChanged,
+              onAnisotropicKappaChanged: onAnisotropicKappaChanged,
+              onEdgeUpscaleStrengthChanged: onEdgeUpscaleStrengthChanged,
+              onResetImageFilters: onResetImageFilters,
+            ),
           ),
         ),
-        StatusBar(
+        ViewerStateSelector(
           state: state,
-          onSliceChanged: onSliceChanged,
-          onViewportSelected: onViewportSelected,
+          select: _statusBarInputs,
+          builder: (context, current) => StatusBar(
+            state: current,
+            onSliceChanged: onSliceChanged,
+            onViewportSelected: onViewportSelected,
+          ),
         ),
       ],
     );
