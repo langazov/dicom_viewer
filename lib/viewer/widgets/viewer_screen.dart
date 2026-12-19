@@ -1,4 +1,3 @@
-import 'package:dicom_viewer/dicom/domain/dicom_models.dart';
 import 'package:dicom_viewer/dicom/import/dicom_import_adapter.dart';
 import 'package:dicom_viewer/dicom/import/dicom_import_runner.dart';
 import 'package:dicom_viewer/dicom/import/file_picker_dicom_import_adapter.dart';
