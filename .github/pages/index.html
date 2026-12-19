@@ -250,6 +250,26 @@
     footer a { color: var(--muted); text-decoration: none; font-size: 13px; transition: color .15s; }
     footer a:hover { color: var(--teal-bright); }
 
+    /* ── Screenshots ──────────────────────────────────────── */
+    .shots-desktop { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; }
+    .shots-phone {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 260px));
+      gap: 20px; justify-content: center; margin-top: 28px;
+    }
+    .shot { margin: 0; }
+    .shot a { display: block; }
+    .shot img {
+      display: block; width: 100%; height: auto;
+      border: 1px solid var(--border); border-radius: var(--radius);
+      background: var(--surface);
+    }
+    .shot figcaption { font-size: 13px; color: var(--sub); margin-top: 10px; text-align: center; }
+    .shots-credit { font-size: 12px; color: var(--muted); margin-top: 28px; }
+    .shots-credit a { color: var(--sub); }
+    @media (max-width: 600px) {
+      .shots-phone { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
     @media (max-width: 600px) {
       .nav-links .nav-link { display: none; }
     }
@@ -281,6 +301,7 @@
   <div class="nav-spacer"></div>
   <div class="nav-links">
     <a class="nav-link" href="#features">Features</a>
+    <a class="nav-link" href="#screenshots">Screenshots</a>
     <a class="nav-link" href="#download">Download</a>
   </div>
   <a class="nav-gh" href="https://github.com/__GITHUB_REPOSITORY__" target="_blank" rel="noopener">
@@ -348,7 +369,8 @@
     <span class="badge"><span class="badge-dot"></span>macOS</span>
     <span class="badge"><span class="badge-dot"></span>Windows</span>
     <span class="badge"><span class="badge-dot"></span>Linux</span>
-    <span class="badge"><span class="badge-dot"></span>iOS</span>
+    <span class="badge"><span class="badge-dot"></span>iPhone</span>
+    <span class="badge"><span class="badge-dot"></span>iPad</span>
     <span class="badge"><span class="badge-dot"></span>Android</span>
     <span class="badge">Open Source</span>
     <span class="badge">Flutter 3</span>
@@ -368,7 +390,7 @@
     <div class="feature-card">
       <div class="feature-icon">🔬</div>
       <h3>2D Slice View</h3>
-      <p>Browse axial, sagittal, and coronal slices with smooth navigation, keyboard shortcuts, and pixel-perfect zoom.</p>
+      <p>Browse axial, sagittal, and coronal slices with a slider, swipe or scroll wheel, pinch to zoom, and double-tap to fit.</p>
     </div>
     <div class="feature-card">
       <div class="feature-icon">🧊</div>
@@ -395,7 +417,72 @@
       <h3>Study Browser</h3>
       <p>Hierarchical patient → study → series browser with search, thumbnails, recent studies strip, and metadata display.</p>
     </div>
+    <div class="feature-card">
+      <div class="feature-icon">📱</div>
+      <h3>Made for Phones Too</h3>
+      <p>A phone layout with the series list in a drawer and the tools under the image. The first series opens as soon as an import finishes.</p>
+    </div>
+    <div class="feature-card">
+      <div class="feature-icon">⚡</div>
+      <h3>Faster Rendering</h3>
+      <p>Decoding and volume building run in the background, so scrolling slices and rotating the 3D view stay smooth on large series.</p>
+    </div>
+    <div class="feature-card">
+      <div class="feature-icon">❓</div>
+      <h3>Built-in Help</h3>
+      <p>A help screen in the app explains importing, the views, every tool, the image filters and the 3D controls.</p>
+    </div>
   </div>
+</div>
+
+<hr class="full-divider" />
+
+<!-- ── Screenshots ──────────────────────────────────────────────────────── -->
+<div class="section-wrap" id="screenshots">
+  <p class="section-label">Screenshots</p>
+  <h2>See it in action</h2>
+  <p class="section-sub">The same app on a desktop and on a phone, showing a public sample chest CT.</p>
+
+  <div class="shots-desktop">
+    <figure class="shot">
+      <a href="screenshots/desktop-single.jpg" target="_blank" rel="noopener">
+        <img src="screenshots/desktop-single.jpg" width="1800" height="1100" loading="lazy"
+             alt="Desktop window showing an axial chest CT slice with a distance measurement, the study list on the left and the tools on the right" />
+      </a>
+      <figcaption>Axial slice with a distance measurement</figcaption>
+    </figure>
+    <figure class="shot">
+      <a href="screenshots/desktop-3d.jpg" target="_blank" rel="noopener">
+        <img src="screenshots/desktop-3d.jpg" width="1800" height="1100" loading="lazy"
+             alt="Desktop window showing the 3D volume view of the same CT series" />
+      </a>
+      <figcaption>3D volume view</figcaption>
+    </figure>
+  </div>
+
+  <div class="shots-phone">
+    <figure class="shot">
+      <img src="screenshots/phone-single.jpg" width="780" height="1688" loading="lazy"
+           alt="Phone layout with the CT slice on top and the tool buttons below" />
+      <figcaption>Phone: tools</figcaption>
+    </figure>
+    <figure class="shot">
+      <img src="screenshots/phone-image.jpg" width="780" height="1688" loading="lazy"
+           alt="Phone layout with contrast, lightness, smoothing and filter controls below the image" />
+      <figcaption>Phone: image settings</figcaption>
+    </figure>
+    <figure class="shot">
+      <img src="screenshots/phone-help.jpg" width="780" height="1688" loading="lazy"
+           alt="The in-app help screen on a phone" />
+      <figcaption>Built-in help</figcaption>
+    </figure>
+  </div>
+
+  <p class="shots-credit">
+    Sample images: Armato III, S. G., et al. (2015). Data From LIDC-IDRI. The Cancer Imaging Archive.
+    <a href="https://doi.org/10.7937/K9/TCIA.2015.LO9QL9SX" target="_blank" rel="noopener">doi:10.7937/K9/TCIA.2015.LO9QL9SX</a>,
+    licensed under <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>.
+  </p>
 </div>
 
 <hr class="full-divider" />

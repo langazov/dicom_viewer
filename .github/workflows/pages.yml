@@ -29,6 +29,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir _site
+          cp -R .github/pages/screenshots _site/screenshots
 
           sed "s|__GITHUB_REPOSITORY__|${{ github.repository }}|g" \
             .github/pages/index.html > _site/index.html
