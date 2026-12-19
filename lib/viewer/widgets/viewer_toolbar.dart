@@ -1,3 +1,4 @@
+import 'package:dicom_viewer/viewer/widgets/help_screen.dart';
 import 'package:dicom_viewer/viewer/state/viewer_state.dart';
 import 'package:flutter/material.dart';
 
@@ -124,7 +125,14 @@ class ViewerToolbar extends StatelessWidget implements PreferredSizeWidget {
           onToolChanged: onToolChanged,
           showLabel: !compact,
         ),
-        const SizedBox(width: 12),
+        IconButton(
+          tooltip: 'Help',
+          icon: const Icon(Icons.help_outline),
+          onPressed: () => Navigator.of(
+            context,
+          ).push(MaterialPageRoute<void>(builder: (_) => const HelpScreen())),
+        ),
+        const SizedBox(width: 4),
       ],
     );
   }
