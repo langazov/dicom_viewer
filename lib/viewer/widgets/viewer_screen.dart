@@ -910,54 +910,99 @@ class _PhoneWorkspace extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Expanded(
-          child: ViewportGrid(
-            state: state,
-            onSliceChanged: onSliceChanged,
-            onViewportSelected: onViewportSelected,
-            onZoomChanged: onZoomChanged,
-            onPanChanged: onPanChanged,
-            onInvertToggled: onInvertToggled,
-            onResetViewport: onResetViewport,
-            onFitViewport: onFitViewport,
-            onWindowLevelChanged: onWindowLevelChanged,
-          ),
-        ),
-        const Divider(height: 1),
-        SizedBox(
-          height: 132,
-          child: ViewerStateSelector(
-            state: state,
-            select: _toolPanelInputs,
-            builder: (context, current) => ToolPanel(
-              state: current,
-              onToolChanged: onToolChanged,
-              onContrastChanged: onContrastChanged,
-              onBrightnessChanged: onBrightnessChanged,
-              onSmoothingChanged: onSmoothingChanged,
-              onFilterModeChanged: onFilterModeChanged,
-              onBilateralRadiusChanged: onBilateralRadiusChanged,
-              onBilateralSigmaChanged: onBilateralSigmaChanged,
-              onSharpenAmountChanged: onSharpenAmountChanged,
-              onAnisotropicIterationsChanged: onAnisotropicIterationsChanged,
-              onAnisotropicKappaChanged: onAnisotropicKappaChanged,
-              onEdgeUpscaleStrengthChanged: onEdgeUpscaleStrengthChanged,
-              onResetImageFilters: onResetImageFilters,
+    // Keep the tool buttons and slice slider clear of the home indicator.
+    return SafeArea(
+      top: false,
+      child: Column(
+        children: [
+          Expanded(
+            child: ViewportGrid(
+              state: state,
+              onSliceChanged: onSliceChanged,
+              onViewportSelected: onViewportSelected,
+              onZoomChanged: onZoomChanged,
+              onPanChanged: onPanChanged,
+              onInvertToggled: onInvertToggled,
+              onResetViewport: onResetViewport,
+              onFitViewport: onFitViewport,
+              onWindowLevelChanged: onWindowLevelChanged,
             ),
           ),
-        ),
-        ViewerStateSelector(
-          state: state,
-          select: _statusBarInputs,
-          builder: (context, current) => StatusBar(
-            state: current,
-            onSliceChanged: onSliceChanged,
-            onViewportSelected: onViewportSelected,
+          const Divider(height: 1),
+          _PhoneToolArea(
+            builder: (tabController) => ViewerStateSelector(
+              state: state,
+              select: _toolPanelInputs,
+              builder: (context, current) => ToolPanel(
+                state: current,
+                onToolChanged: onToolChanged,
+                onContrastChanged: onContrastChanged,
+                onBrightnessChanged: onBrightnessChanged,
+                onSmoothingChanged: onSmoothingChanged,
+                onFilterModeChanged: onFilterModeChanged,
+                onBilateralRadiusChanged: onBilateralRadiusChanged,
+                onBilateralSigmaChanged: onBilateralSigmaChanged,
+                onSharpenAmountChanged: onSharpenAmountChanged,
+                onAnisotropicIterationsChanged: onAnisotropicIterationsChanged,
+                onAnisotropicKappaChanged: onAnisotropicKappaChanged,
+                onEdgeUpscaleStrengthChanged: onEdgeUpscaleStrengthChanged,
+                onResetImageFilters: onResetImageFilters,
+                tabController: tabController,
+              ),
+            ),
           ),
-        ),
-      ],
+          ViewerStateSelector(
+            state: state,
+            select: _statusBarInputs,
+            builder: (context, current) => StatusBar(
+              state: current,
+              onSliceChanged: onSliceChanged,
+              onViewportSelected: onViewportSelected,
+            ),
+          ),
+        ],
+      ),
     );
+  }
+}
+
+/// Bottom tool area on phones. It grows when the Image tab is open so its
+/// sliders are usable, and stays short for the tool buttons.
+class _PhoneToolArea extends StatefulWidget {
+  const _PhoneToolArea({required this.builder});
+
+  final Widget Function(TabController tabController) builder;
+
+  @override
+  State<_PhoneToolArea> createState() => _PhoneToolAreaState();
+}
+
+class _PhoneToolAreaState extends State<_PhoneToolArea>
+    with SingleTickerProviderStateMixin {
+  // Tab bar plus two full rows of tool buttons.
+  static const double _toolsHeight = 196;
+  static const double _imageHeight = 340;
+
+  late final TabController _tabs = TabController(length: 2, vsync: this)
+    ..addListener(_onTabChanged);
+  int _index = 0;
+
+  void _onTabChanged() {
+    if (_tabs.index != _index) setState(() => _index = _tabs.index);
+  }
+
+  @override
+  void dispose() {
+    _tabs.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final screenHeight = MediaQuery.sizeOf(context).height;
+    final height = _index == 0
+        ? _toolsHeight
+        : (screenHeight * 0.42).clamp(_toolsHeight, _imageHeight);
+    return SizedBox(height: height, child: widget.builder(_tabs));
   }
 }

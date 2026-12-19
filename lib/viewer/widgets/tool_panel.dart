@@ -18,6 +18,7 @@ class ToolPanel extends StatelessWidget {
     required this.onAnisotropicKappaChanged,
     required this.onEdgeUpscaleStrengthChanged,
     required this.onResetImageFilters,
+    this.tabController,
   });
 
   final ViewerState state;
@@ -34,22 +35,34 @@ class ToolPanel extends StatelessWidget {
   final ValueChanged<double> onEdgeUpscaleStrengthChanged;
   final VoidCallback onResetImageFilters;
 
+  /// Lets the host follow the selected tab, for example to resize the panel.
+  final TabController? tabController;
+
   @override
   Widget build(BuildContext context) {
-    return DefaultTabController(
-      length: 2,
-      child: ColoredBox(
+    final panel = _buildPanel(context);
+    if (tabController != null) return panel;
+    return DefaultTabController(length: 2, child: panel);
+  }
+
+  Widget _buildPanel(BuildContext context) {
+    return Builder(
+      builder: (context) => ColoredBox(
         color: const Color(0xFF20272C),
         child: Column(
           children: [
             TabBar(
+              controller: tabController,
               splashFactory: NoSplash.splashFactory,
               overlayColor: WidgetStateProperty.all(Colors.transparent),
               indicatorColor: const Color(0xFF39A9A7),
               indicatorSize: TabBarIndicatorSize.tab,
               labelColor: const Color(0xFF39A9A7),
               unselectedLabelColor: const Color(0xFFB8C7CD),
-              labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              labelStyle: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
               unselectedLabelStyle: const TextStyle(fontSize: 12),
               dividerColor: const Color(0xFF2D3B42),
               tabs: const [
@@ -59,6 +72,7 @@ class ToolPanel extends StatelessWidget {
             ),
             Expanded(
               child: TabBarView(
+                controller: tabController,
                 children: [
                   SingleChildScrollView(
                     padding: const EdgeInsets.all(12),
@@ -137,16 +151,18 @@ class ToolPanel extends StatelessWidget {
                           value: state.imageBrightness,
                           min: -0.5,
                           max: 0.5,
-                          displayValue:
-                              state.imageBrightness.toStringAsFixed(2),
+                          displayValue: state.imageBrightness.toStringAsFixed(
+                            2,
+                          ),
                           onChanged: onBrightnessChanged,
                         ),
                         SwitchListTile(
                           dense: true,
                           contentPadding: EdgeInsets.zero,
                           title: const Text('Smoothing'),
-                          subtitle:
-                              const Text('Reduce pixel edges while zoomed'),
+                          subtitle: const Text(
+                            'Reduce pixel edges while zoomed',
+                          ),
                           value: state.smoothing,
                           onChanged: onSmoothingChanged,
                         ),
@@ -177,7 +193,8 @@ class ToolPanel extends StatelessWidget {
                             if (mode != null) onFilterModeChanged(mode);
                           },
                         ),
-                        if (state.imageFilterMode == ImageFilterMode.bilateral ||
+                        if (state.imageFilterMode ==
+                                ImageFilterMode.bilateral ||
                             state.imageFilterMode ==
                                 ImageFilterMode.bilateralSharpen) ...[
                           const SizedBox(height: 12),
@@ -196,8 +213,9 @@ class ToolPanel extends StatelessWidget {
                             value: state.bilateralSigma,
                             min: 0.02,
                             max: 0.35,
-                            displayValue:
-                                state.bilateralSigma.toStringAsFixed(2),
+                            displayValue: state.bilateralSigma.toStringAsFixed(
+                              2,
+                            ),
                             onChanged: onBilateralSigmaChanged,
                           ),
                         ],
@@ -210,8 +228,9 @@ class ToolPanel extends StatelessWidget {
                             value: state.sharpenAmount,
                             min: 0,
                             max: 1.5,
-                            displayValue:
-                                state.sharpenAmount.toStringAsFixed(2),
+                            displayValue: state.sharpenAmount.toStringAsFixed(
+                              2,
+                            ),
                             onChanged: onSharpenAmountChanged,
                           ),
                         ],
@@ -224,8 +243,8 @@ class ToolPanel extends StatelessWidget {
                             min: 1,
                             max: 15,
                             divisions: 14,
-                            displayValue:
-                                state.anisotropicIterations.toString(),
+                            displayValue: state.anisotropicIterations
+                                .toString(),
                             onChanged: (v) =>
                                 onAnisotropicIterationsChanged(v.round()),
                           ),
@@ -234,8 +253,8 @@ class ToolPanel extends StatelessWidget {
                             value: state.anisotropicKappa,
                             min: 5,
                             max: 100,
-                            displayValue:
-                                state.anisotropicKappa.toStringAsFixed(0),
+                            displayValue: state.anisotropicKappa
+                                .toStringAsFixed(0),
                             onChanged: onAnisotropicKappaChanged,
                           ),
                         ],
@@ -247,8 +266,8 @@ class ToolPanel extends StatelessWidget {
                             value: state.edgeUpscaleStrength,
                             min: 0,
                             max: 2,
-                            displayValue:
-                                state.edgeUpscaleStrength.toStringAsFixed(2),
+                            displayValue: state.edgeUpscaleStrength
+                                .toStringAsFixed(2),
                             onChanged: onEdgeUpscaleStrengthChanged,
                           ),
                         ],
