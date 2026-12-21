@@ -464,11 +464,18 @@ platform :android do
 
   desc "Bump build number from latest Play Store internal track"
   lane :bump_build do
-    latest = google_play_track_version_codes(
-      package_name: ENV["ANDROID_PACKAGE_NAME"] || "eu.imsc.dicomviewer",
-      track: "internal",
-      json_key: ENV["GOOGLE_PLAY_JSON_KEY_PATH"] || "fastlane/google-play-key.json"
-    ).max || 0
+    codes = begin
+      google_play_track_version_codes(
+        package_name: ENV["ANDROID_PACKAGE_NAME"] || "eu.imsc.dicomviewer",
+        track: "internal",
+        json_key: ENV["GOOGLE_PLAY_JSON_KEY_PATH"] || "fastlane/google-play-key.json"
+      )
+    rescue NoMethodError => e
+      # fastlane crashes on a track that has never had a release (releases is nil).
+      raise unless e.name == :flat_map && e.receiver.nil?
+      []
+    end
+    latest = codes.max || 0
 
     new_build = bump_pubspec_build(latest + 1)
     UI.success("Build number bumped to #{new_build}")
@@ -481,6 +488,8 @@ platform :android do
     upload_to_play_store(
       package_name: ENV["ANDROID_PACKAGE_NAME"] || "eu.imsc.dicomviewer",
       track: "internal",
+      # Play only accepts "draft" until the app's store setup is complete.
+      release_status: ENV["ANDROID_RELEASE_STATUS"] || "completed",
       aab: "build/app/outputs/bundle/release/app-release.aab",
       json_key: ENV["GOOGLE_PLAY_JSON_KEY_PATH"] || "fastlane/google-play-key.json",
       skip_upload_apk: true,
